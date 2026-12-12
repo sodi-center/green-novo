@@ -1,5 +1,7 @@
 from django.core.management.base import BaseCommand
-from apps.diary.models import CareType, Phenophase, Fertilizer
+
+from apps.diary.models import CareType, Fertilizer, Phenophase
+
 
 class Command(BaseCommand):
     help = 'Заполняет справочники дневника (уход, фенофазы, удобрения)'
