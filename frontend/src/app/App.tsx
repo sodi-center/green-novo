@@ -36,7 +36,7 @@ import { ProfilePage } from "../features/profile/pages/ProfilePage";
 import { LiveWateringPage } from "../features/watering/pages/LiveWateringPage";
 import { useSchedules } from "../features/watering/useSchedules";
 import { useAuthStore } from "../shared/stores/auth";
-import { ProtectedRoute } from "./ProtectedRoute";
+import { ProtectedRoute, StaffRoute } from "./ProtectedRoute";
 
 setupIonicReact({ mode: "md" });
 
@@ -54,18 +54,13 @@ function TabsCatchallRedirect() {
   return <Navigate to="/plants" replace />;
 }
 
-/** 
- * Выносим роутинг в отдельный компонент, чтобы использовать useIonRouter.
- * Это позволяет очищать стек навигации при выходе из системы.
- */
 function AppRoutes() {
   const [wateringTabPress, setWateringTabPress] = useState(0);
   const bootstrap = useAuthStore((state) => state.bootstrap);
   const user = useAuthStore((state) => state.user);
-  const status = useAuthStore((state) => state.status); // Добавили отслеживание статуса
-  const router = useIonRouter(); // Инициализируем роутер Ionic
+  const status = useAuthStore((state) => state.status);
+  const router = useIonRouter();
 
-  // Если пользователь разлогинился (статус guest), принудительно чистим стек
   useEffect(() => {
     if (status === 'guest') {
       router.push('/login', 'root');
@@ -92,7 +87,6 @@ function AppRoutes() {
         path="*"
         element={
           <ProtectedRoute>
-            {/* key={user?.id ?? 'guest'} сбрасывает кэш вкладок при смене пользователя */}
             <IonTabs key={user?.id ?? 'guest'}>
               <IonRouterOutlet>
                 <Route path="/plants" element={<PlantsPage />} />
@@ -108,10 +102,10 @@ function AppRoutes() {
                 <Route path="/diary/new" element={isStaff ? <TeacherJournalPage /> : <DiaryFormPage />} />
                 <Route path="/diary/teacher" element={isStaff ? <TeacherJournalPage /> : <DiaryPage />} />
 
-                <Route path="/teachers" element={<TeachersPage />} />
-                <Route path="/teachers/:id" element={<TeacherDetailPage />} />
-                <Route path="/schools" element={<SchoolsPage />} />
-                <Route path="/schools/:id" element={<SchoolDetailPage />} />
+                <Route path="/teachers" element={<StaffRoute><TeachersPage /></StaffRoute>} />
+                <Route path="/teachers/:id" element={<StaffRoute><TeacherDetailPage /></StaffRoute>} />
+                <Route path="/schools" element={<StaffRoute><SchoolsPage /></StaffRoute>} />
+                <Route path="/schools/:id" element={<StaffRoute><SchoolDetailPage /></StaffRoute>} />
                 <Route path="/profile" element={<ProfilePage />} />
                 <Route path="/" element={<Navigate to="/plants" replace />} />
                 <Route path="*" element={<TabsCatchallRedirect />} />
