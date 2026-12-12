@@ -1,0 +1,56 @@
+/* build: K7D4B7 */
+.diary-problem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ion-color-danger-shade);
+  background: rgba(var(--ion-color-danger-rgb), 0.12);
+}
+.diary-meta {
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: var(--ion-color-step-700);
+}
+.diary-comment {
+  margin: 0 0 12px;
+  font-size: 15px;
+  line-height: 1.5;
+}
+.diary-photos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.diary-photos img {
+  width: 84px;
+  height: 84px;
+  object-fit: cover;
+  border-radius: 12px;
+  border: 1px solid var(--ion-color-step-200);
+}
+.diary-recommendations {
+  margin-top: 4px;
+  padding: 12px;
+  border-radius: 12px;
+  background: rgba(var(--ion-color-primary-rgb), 0.08);
+  border-left: 4px solid var(--ion-color-primary);
+}
+.diary-recommendations__title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ion-color-primary-shade);
+}
+.diary-recommendations__item {
+  margin: 0 0 4px;
+  font-size: 14px;
+}

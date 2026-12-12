@@ -1,182 +1,178 @@
-import React, { useState, useEffect } from 'react';
-import { IonPage, useIonRouter } from '@ionic/react'; // <-- Обязательно IonPage
+import { IonButton, IonButtons, IonCheckbox, IonContent, IonHeader, IonIcon, IonInput, IonItem, IonLabel, IonList, IonListHeader, IonNote, IonPage, IonSelect, IonSelectOption, IonSpinner, IonTextarea, IonToolbar, useIonRouter, useIonToast, useIonViewWillEnter } from '@ionic/react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { cameraOutline } from 'ionicons/icons';
+import { useRef, useState, type FormEvent } from 'react';
 import { diaryApi } from '../api';
+import '../diary.css';
 
 // build: K7D4B7
 
 export const DiaryFormPage = () => {
-  const router = useIonRouter(); // <-- Для кнопки "Назад"
-  
-  const [plants, setPlants] = useState<any[]>([]);
-  const [careTypes, setCareTypes] = useState<any[]>([]);
-  const [fertilizers, setFertilizers] = useState<any[]>([]);
-  const [phenophases, setPhenophases] = useState<any[]>([]);
-  
-  const [selectedPlant, setSelectedPlant] = useState<string>('');
-  const [entryKind, setEntryKind] = useState<string>('observation');
+  const router = useIonRouter();
+  const queryClient = useQueryClient();
+  const [toast] = useIonToast();
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  const [plant, setPlant] = useState<string>('');
+  const [kind, setKind] = useState<string>('observation');
+  const [eventDate, setEventDate] = useState(new Date().toISOString().split('T')[0]);
+  const [comment, setComment] = useState('');
   const [careType, setCareType] = useState<string>('');
   const [fertilizer, setFertilizer] = useState<string>('');
   const [phenophase, setPhenophase] = useState<string>('');
-  const [comment, setComment] = useState('');
-  const [eventDate, setEventDate] = useState(new Date().toISOString().split('T')[0]);
   const [hasProblem, setHasProblem] = useState(false);
   const [problemType, setProblemType] = useState('');
-  
-  const [uploadingPhoto, setUploadingPhoto] = useState(false);
-  const [uploadedPhotoKey, setUploadedPhotoKey] = useState<string | null>(null);
+  const [photoKey, setPhotoKey] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
 
-  useEffect(() => {
-    const fetchData = async () => {
-      try {
-        const [plantsData, careTypesData, fertData, phenophasesData] = await Promise.all([
-          diaryApi.getPlants(),
-          diaryApi.getCareTypes(),
-          diaryApi.getFertilizers(),
-          diaryApi.getPhenophases()
-        ]);
-        setPlants(plantsData);
-        setCareTypes(careTypesData);
-        setFertilizers(fertData);
-        setPhenophases(phenophasesData);
-        
-        if (plantsData.length > 0) setSelectedPlant(plantsData[0].id.toString());
-        if (careTypesData.length > 0) setCareType(careTypesData[0].id.toString());
-        if (fertData.length > 0) setFertilizer(fertData[0].id.toString());
-        if (phenophasesData.length > 0) setPhenophase(phenophasesData[0].id.toString());
-      } catch (err) {
-        console.error(err);
-      }
-    };
-    fetchData();
-  }, []);
+  const plantsQuery = useQuery({ queryKey: ['diary', 'plants'], queryFn: () => diaryApi.getPlants() });
+  const careTypesQuery = useQuery({ queryKey: ['diary', 'careTypes'], queryFn: () => diaryApi.getCareTypes() });
+  const fertilizersQuery = useQuery({ queryKey: ['diary', 'fertilizers'], queryFn: () => diaryApi.getFertilizers() });
+  const phenophasesQuery = useQuery({ queryKey: ['diary', 'phenophases'], queryFn: () => diaryApi.getPhenophases() });
 
-  const handlePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  useIonViewWillEnter(() => {
+    if (plantsQuery.data?.length && !plant) setPlant(plantsQuery.data[0].id.toString());
+    if (careTypesQuery.data?.length && !careType) setCareType(careTypesQuery.data[0].id.toString());
+    if (fertilizersQuery.data?.length && !fertilizer) setFertilizer(fertilizersQuery.data[0].id.toString());
+    if (phenophasesQuery.data?.length && !phenophase) setPhenophase(phenophasesQuery.data[0].id.toString());
+  });
+
+  const handlePhoto = async (file: File | undefined) => {
     if (!file) return;
-    setUploadingPhoto(true);
+    setUploading(true);
     try {
-      const result = await diaryApi.uploadPhoto(file);
-      setUploadedPhotoKey(result.file_key);
-    } catch (err: any) {
-      alert('Ошибка загрузки фото: ' + err.message);
+      const res = await diaryApi.uploadPhoto(file);
+      setPhotoKey(res.file_key);
+      void toast({ message: 'Фото загружено', duration: 1500, color: 'success' });
+    } catch (e: any) {
+      void toast({ message: 'Ошибка загрузки фото', duration: 2000, color: 'danger' });
     } finally {
-      setUploadingPhoto(false);
+      setUploading(false);
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const mutation = useMutation({
+    mutationFn: (payload: any) => diaryApi.createEntry(payload),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['diary'] });
+      void toast({ message: 'Запись сохранена', duration: 2000, color: 'success' });
+      router.push('/diary', 'back', 'pop');
+    },
+    onError: () => {
+      void toast({ message: 'Ошибка при сохранении', duration: 2000, color: 'danger' });
+    },
+  });
+
+  const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-    if (!selectedPlant) return alert("Выберите растение!");
+    if (!plant) return void toast({ message: 'Выберите растение', duration: 1500, color: 'warning' });
 
     const payload: any = {
-      plant: Number(selectedPlant),
-      entry_kind: entryKind,
+      plant: Number(plant),
+      entry_kind: kind,
       event_date: eventDate,
-      comment: comment,
+      comment,
       has_problem: hasProblem,
-      problem_type: problemType,
+      problem_type: hasProblem ? problemType : '',
     };
 
-    if (entryKind === 'care') {
+    if (kind === 'care') {
       payload.care_type = Number(careType);
       if (fertilizer) payload.fertilizer = Number(fertilizer);
+      if (photoKey) payload.photos = [{ file_key: photoKey, preview_key: photoKey }];
     }
-    if (entryKind === 'phenophase') payload.phenophase = Number(phenophase);
+    if (kind === 'phenophase') payload.phenophase = Number(phenophase);
 
-    if (uploadedPhotoKey) {
-      payload.photos = [{ file_key: uploadedPhotoKey, preview_key: uploadedPhotoKey }];
-    }
-
-    try {
-      await diaryApi.createEntry(payload);
-      // Возвращаемся назад в ленту. router.goBack() лучше, чем push('/diary')
-      router.push('/diary', 'back', 'pop'); 
-    } catch (err: any) {
-      alert('Ошибка при сохранении: ' + err.message);
-    }
+    mutation.mutate(payload);
   };
 
   return (
     <IonPage>
-      <div style={{ padding: '20px', height: '100vh', overflowY: 'auto', backgroundColor: '#f5f5f5', boxSizing: 'border-box' }}>
-        <div style={{ maxWidth: '800px', margin: '0 auto', fontFamily: 'sans-serif' }}>
-          
-          <button onClick={() => router.push('/diary', 'back', 'pop')} style={{ marginBottom: '15px', background: 'none', border: 'none', color: '#2e8060', cursor: 'pointer', fontSize: '16px', fontWeight: 'bold' }}>
-            ← Назад к ленте
-          </button>
+      <IonHeader>
+        <IonToolbar color="primary">
+          <IonButtons slot="start">
+            <IonButton onClick={() => router.push('/diary', 'back', 'pop')}>Назад</IonButton>
+          </IonButtons>
+          <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 600 }}>Новая запись</h2>
+        </IonToolbar>
+      </IonHeader>
+      <IonContent>
+        <form onSubmit={handleSubmit}>
+          <IonList inset>
+            <IonListHeader><IonLabel>Что наблюдаем</IonLabel></IonListHeader>
+            <IonItem>
+              <IonSelect label="Растение *" labelPlacement="stacked" value={plant} onIonChange={(e) => setPlant(e.detail.value)}>
+                {(plantsQuery.data || []).map(p => <IonSelectOption key={p.id} value={p.id.toString()}>{p.name}</IonSelectOption>)}
+              </IonSelect>
+            </IonItem>
+            <IonItem>
+              <IonInput label="Дата *" labelPlacement="stacked" type="date" value={eventDate} onIonInput={(e) => setEventDate(e.detail.value!)} />
+            </IonItem>
+            <IonItem>
+              <IonSelect label="Тип записи *" labelPlacement="stacked" value={kind} onIonChange={(e) => setKind(e.detail.value)}>
+                <IonSelectOption value="observation">Наблюдение</IonSelectOption>
+                <IonSelectOption value="care">Уход</IonSelectOption>
+                <IonSelectOption value="phenophase">Смена фенофазы</IonSelectOption>
+              </IonSelect>
+            </IonItem>
+          </IonList>
 
-          <form onSubmit={handleSubmit} style={{ padding: '15px', border: '1px solid #ddd', borderRadius: '8px', backgroundColor: 'white' }}>
-            <h3 style={{ marginTop: 0, color: '#2e8060' }}>Новая запись</h3>
-            
-            <div style={{ marginBottom: '10px', display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-              <input type="date" value={eventDate} onChange={(e) => setEventDate(e.target.value)} style={{ padding: '8px', borderRadius: '4px', border: '1px solid #ccc' }} />
-              <select value={selectedPlant} onChange={(e) => setSelectedPlant(e.target.value)} style={{ padding: '8px', borderRadius: '4px', border: '1px solid #ccc', flexGrow: 1 }}>
-                {plants.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-              </select>
-            </div>
+          {kind === 'care' && (
+            <IonList inset>
+              <IonListHeader><IonLabel>Уход</IonLabel></IonListHeader>
+              <IonItem>
+                <IonSelect label="Тип ухода *" labelPlacement="stacked" value={careType} onIonChange={(e) => setCareType(e.detail.value)}>
+                  {(careTypesQuery.data || []).map(c => <IonSelectOption key={c.id} value={c.id.toString()}>{c.name}</IonSelectOption>)}
+                </IonSelect>
+              </IonItem>
+              <IonItem>
+                <IonSelect label="Удобрение" labelPlacement="stacked" value={fertilizer} onIonChange={(e) => setFertilizer(e.detail.value)}>
+                  <IonSelectOption value="">Без удобрения</IonSelectOption>
+                  {(fertilizersQuery.data || []).map(f => <IonSelectOption key={f.id} value={f.id.toString()}>{f.name}</IonSelectOption>)}
+                </IonSelect>
+              </IonItem>
+              <IonItem>
+                <IonLabel>Фото (обязательно)</IonLabel>
+                <input type="file" accept="image/*" onChange={(e) => handlePhoto(e.target.files?.[0])} disabled={uploading} />
+              </IonItem>
+              {uploading && <IonItem><IonNote>Загрузка...</IonNote></IonItem>}
+              {photoKey && <IonItem><IonNote color="success">Фото прикреплено</IonNote></IonItem>}
+            </IonList>
+          )}
 
-            <div style={{ marginBottom: '10px' }}>
-              <label style={{ marginRight: '10px' }}>Тип записи: </label>
-              <select value={entryKind} onChange={(e) => setEntryKind(e.target.value)} style={{ padding: '8px', borderRadius: '4px', border: '1px solid #ccc' }}>
-                <option value="observation">👁 Наблюдение</option>
-                <option value="care">🛠 Уход</option>
-                <option value="phenophase">🌸 Смена фенофазы</option>
-              </select>
-            </div>
+          {kind === 'phenophase' && (
+            <IonList inset>
+              <IonListHeader><IonLabel>Смена фенофазы</IonLabel></IonListHeader>
+              <IonItem>
+                <IonSelect label="Новая фенофаза *" labelPlacement="stacked" value={phenophase} onIonChange={(e) => setPhenophase(e.detail.value)}>
+                  {(phenophasesQuery.data || []).map(p => <IonSelectOption key={p.id} value={p.id.toString()}>{p.name}</IonSelectOption>)}
+                </IonSelect>
+              </IonItem>
+            </IonList>
+          )}
 
-            {entryKind === 'care' && (
-              <div style={{ marginBottom: '10px', padding: '10px', backgroundColor: '#f0f0f0', borderRadius: '4px' }}>
-                <div style={{ marginBottom: '10px' }}>
-                  <label>Тип ухода: </label>
-                  <select value={careType} onChange={(e) => setCareType(e.target.value)} style={{ padding: '8px', marginRight: '15px' }}>
-                    {careTypes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-                  </select>
-                </div>
-                <div style={{ marginBottom: '10px' }}>
-                  <label>Удобрение (опционально): </label>
-                  <select value={fertilizer} onChange={(e) => setFertilizer(e.target.value)} style={{ padding: '8px', marginRight: '15px' }}>
-                    <option value="">Без удобрения</option>
-                    {fertilizers.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label>Фото (обязательно): </label>
-                  <input id="photo-input" type="file" accept="image/*" onChange={handlePhotoChange} disabled={uploadingPhoto} />
-                  {uploadingPhoto && <span style={{ marginLeft: '10px', color: '#2e8060' }}>Загрузка...</span>}
-                  {uploadedPhotoKey && <span style={{ marginLeft: '10px', color: 'green' }}>✅ Загружено</span>}
-                </div>
-              </div>
+          <IonList inset>
+            <IonListHeader><IonLabel>Состояние</IonLabel></IonListHeader>
+            <IonItem lines={hasProblem ? 'full' : 'none'}>
+              <IonCheckbox checked={hasProblem} onIonChange={(e) => setHasProblem(e.detail.checked)}>Есть проблема</IonCheckbox>
+            </IonItem>
+            {hasProblem && (
+              <IonItem>
+                <IonInput label="Описание проблемы *" labelPlacement="stacked" value={problemType} onIonInput={(e) => setProblemType(e.detail.value!)} />
+              </IonItem>
             )}
+            <IonItem>
+              <IonTextarea label="Комментарий" labelPlacement="stacked" value={comment} onIonInput={(e) => setComment(e.detail.value!)} autoGrow />
+            </IonItem>
+          </IonList>
 
-            {entryKind === 'phenophase' && (
-              <div style={{ marginBottom: '10px', padding: '10px', backgroundColor: '#f0f0f0', borderRadius: '4px' }}>
-                <label>Новая фенофаза: </label>
-                <select value={phenophase} onChange={(e) => setPhenophase(e.target.value)} style={{ padding: '8px' }}>
-                  {phenophases.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-                </select>
-              </div>
-            )}
-
-            <div style={{ marginBottom: '10px', padding: '10px', backgroundColor: hasProblem ? '#ffebee' : 'transparent', borderRadius: '4px' }}>
-              <label style={{ display: 'flex', alignItems: 'center', cursor: 'pointer' }}>
-                <input type="checkbox" checked={hasProblem} onChange={(e) => setHasProblem(e.target.checked)} style={{ marginRight: '8px' }} />
-                ⚠️ Есть проблема с растением?
-              </label>
-              {hasProblem && (
-                <input type="text" placeholder="Опишите проблему" value={problemType} onChange={(e) => setProblemType(e.target.value)} style={{ width: '100%', marginTop: '10px', padding: '8px', border: '1px solid #ccc', borderRadius: '4px' }} />
-              )}
-            </div>
-
-            <div style={{ marginBottom: '10px' }}>
-              <textarea placeholder="Текстовый комментарий..." value={comment} onChange={(e) => setComment(e.target.value)} required style={{ width: '100%', padding: '8px', minHeight: '60px', borderRadius: '4px', border: '1px solid #ccc' }} />
-            </div>
-
-            <button type="submit" disabled={uploadingPhoto} style={{ backgroundColor: '#2e8060', color: 'white', padding: '10px 20px', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold', width: '100%' }}>
-              Сохранить запись
-            </button>
-          </form>
-        </div>
-      </div>
+          <div className="ion-padding">
+            <IonButton type="submit" expand="block" disabled={mutation.isPending || uploading}>
+              {mutation.isPending ? <IonSpinner name="dots" /> : <><IonIcon icon={cameraOutline} slot="start" /> Сохранить</>}
+            </IonButton>
+          </div>
+        </form>
+      </IonContent>
     </IonPage>
   );
 };
