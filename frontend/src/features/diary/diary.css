@@ -1,4 +1,11 @@
+<<<<<<< HEAD
 /* build: K7D4B7 */
+=======
+/* Стили модуля «Дневник наблюдений» (docs/06-brandbook.md п. 7):
+   цвета — только из токенов Ionic, имена классов — БЭМ. */
+// build: K7D4B7
+/* Проблема с растением: выделяется смысловым цветом danger (брендбук, п. 3). */
+>>>>>>> 42df02362854c6961e09dce1fa9aa9416c13a7e3
 .diary-problem {
   display: flex;
   align-items: center;
@@ -11,6 +18,10 @@
   color: var(--ion-color-danger-shade);
   background: rgba(var(--ion-color-danger-rgb), 0.12);
 }
+<<<<<<< HEAD
+=======
+/* Второстепенные строки карточки: удобрение, высота. */
+>>>>>>> 42df02362854c6961e09dce1fa9aa9416c13a7e3
 .diary-meta {
   margin: 0 0 6px;
   font-size: 13px;
@@ -21,6 +32,10 @@
   font-size: 15px;
   line-height: 1.5;
 }
+<<<<<<< HEAD
+=======
+/* Фотографии записи: плитки 84×84, радиус 12 (брендбук, п. 6.1). */
+>>>>>>> 42df02362854c6961e09dce1fa9aa9416c13a7e3
 .diary-photos {
   display: flex;
   flex-wrap: wrap;
@@ -34,6 +49,10 @@
   border-radius: 12px;
   border: 1px solid var(--ion-color-step-200);
 }
+<<<<<<< HEAD
+=======
+/* Рекомендация учителя: карточка-секция с акцентом primary. */
+>>>>>>> 42df02362854c6961e09dce1fa9aa9416c13a7e3
 .diary-recommendations {
   margin-top: 4px;
   padding: 12px;
@@ -53,4 +72,28 @@
 .diary-recommendations__item {
   margin: 0 0 4px;
   font-size: 14px;
+<<<<<<< HEAD
+=======
+}
+.diary-recommendations__item:last-child {
+  margin-bottom: 0;
+}
+/* Предпросмотр загруженного фото в форме записи. */
+.diary-preview {
+  display: block;
+  width: 84px;
+  height: 84px;
+  object-fit: cover;
+  border-radius: 12px;
+  border: 1px solid var(--ion-color-step-200);
+}
+/* Форма рекомендации учителя под карточкой записи (SC-5). */
+.diary-reply {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ion-color-step-150);
+}
+.diary-reply ion-button {
+  margin-top: 8px;
+>>>>>>> 42df02362854c6961e09dce1fa9aa9416c13a7e3
 }
