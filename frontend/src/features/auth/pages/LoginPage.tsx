@@ -6,9 +6,10 @@ import {
   IonNote,
   IonPage,
   IonSpinner,
+  useIonRouter, // <-- Добавлен хук Ionic
 } from "@ionic/react";
-import { useState, type FormEvent } from "react";
-import { Navigate, useSearchParams } from "react-router-dom";
+import { useEffect, useState, type FormEvent } from "react";
+import { useSearchParams } from "react-router-dom";
 
 import { BrandMark } from "../../../shared/components/BrandMark";
 import { useAuthStore } from "../../../shared/stores/auth";
@@ -17,6 +18,7 @@ import { useAuthStore } from "../../../shared/stores/auth";
 export function LoginPage() {
   const login = useAuthStore((state) => state.login);
   const status = useAuthStore((state) => state.status);
+  const router = useIonRouter(); // <-- Инициализация роутера Ionic
 
   const [searchParams] = useSearchParams();
   const next = searchParams.get("next");
@@ -27,7 +29,12 @@ export function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  if (status === "authed") return <Navigate to={target} replace />;
+  // Замена <Navigate /> на безопасный редирект через Ionic
+  useEffect(() => {
+    if (status === "authed") {
+      router.push(target, "forward", "replace");
+    }
+  }, [status, target, router]);
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
