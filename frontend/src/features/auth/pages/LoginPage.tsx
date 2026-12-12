@@ -92,9 +92,11 @@ export function LoginPage() {
             Заявка учителя
           </IonButton>
 
-          <p className="mt-6 mb-0 text-center text-xs text-(--ion-color-medium)">
-            Демо: S0001 / demo1234 · T0001 / demo1234
-          </p>
+          {import.meta.env.DEV && (
+            <p className="mt-6 mb-0 text-center text-xs text-(--ion-color-medium)">
+              Демо: S0001 / demo1234 · T0001 / demo1234
+            </p>
+          )}
         </div>
       </IonContent>
     </IonPage>
