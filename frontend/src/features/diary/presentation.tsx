@@ -1,6 +1,6 @@
-import { IonCard, IonCardContent, IonCardHeader, IonCardSubtitle, IonCardTitle, IonChip, IonIcon, IonLabel, IonList, IonItem, IonSelect, IonSelectOption, IonCheckbox, IonNote } from '@ionic/react';
+import { IonCard, IonCardContent, IonCardHeader, IonCardSubtitle, IonCardTitle, IonChip, IonIcon, IonLabel, IonList, IonItem, IonSelect, IonSelectOption, IonCheckbox } from '@ionic/react'; // <-- Убран IonNote
 import { eyeOutline, cutOutline, flowerOutline, warningOutline, chatbubbleEllipsesOutline } from 'ionicons/icons';
-import { DiaryEntry, DiaryPlant, DiaryReference } from './api';
+import { DiaryEntry, DiaryPlant } from './api'; // <-- Убран DiaryReference
 import './diary.css';
 
 // build: K7D4B7
