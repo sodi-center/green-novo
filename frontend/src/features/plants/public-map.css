@@ -28,6 +28,13 @@
   margin: 12px 0;
 }
 
+/* Donut-диаграмма кластера: DOM-маркер поверх canvas. Лёгкая тень отделяет
+   диаграмму от подложки карты на любом фоне. */
+.public-map-cluster {
+  cursor: pointer;
+  filter: drop-shadow(0 1px 2px rgba(36, 59, 51, 0.4));
+}
+
 .public-plant-status {
   display: inline-flex;
   align-items: center;
