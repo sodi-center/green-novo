@@ -12,6 +12,7 @@ import type {
   TeacherListItem,
   TeacherRegistrationResult,
   User,
+  UserRef,
 } from "./types";
 
 // Логин/refresh идут через чистый axios (не через api-инстанс), чтобы
@@ -38,6 +39,16 @@ export function logout(): void {
 
 export async function fetchTeacherClasses(): Promise<TeacherClass[]> {
   const { data } = await api.get<TeacherClass[]>("/auth/teacher/classes/");
+  return data;
+}
+
+/** Ученики, доступные для назначения ответственным за растение. */
+export async function fetchResponsibleStudentOptions(
+  schoolId?: string, signal?: AbortSignal,
+): Promise<UserRef[]> {
+  const { data } = await api.get<UserRef[]>("/auth/students/responsible-options/", {
+    params: schoolId ? { school_id: schoolId } : {}, signal,
+  });
   return data;
 }
 

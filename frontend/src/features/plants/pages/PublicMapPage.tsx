@@ -2,12 +2,15 @@ import {
   IonButton, IonButtons, IonContent, IonHeader, IonPage, IonSpinner, IonToolbar, useIonViewWillEnter, useIonViewWillLeave,
 } from "@ionic/react";
 import { useQuery } from "@tanstack/react-query";
-import type { Feature, FeatureCollection, Point } from "geojson";
-import { type GeoJSONSource, LngLatBounds, type MapLibreMap, Popup } from "maplibre-gl";
+import type { FeatureCollection, Point } from "geojson";
+import {
+  type GeoJSONSource, type MapLayerMouseEvent, type MapSourceDataEvent, type MapStyleDataEvent, LngLatBounds, type MapLibreMap, Marker, Popup,
+} from "maplibre-gl";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Link, useNavigate } from "react-router-dom";
 
+import type { PublicMapPlant } from "../../../shared/api/types";
 import { MapView } from "../../../shared/components/MapView";
 import { SectionTitle } from "../../../shared/components/SectionTitle";
 import { fetchPublicMap, hasValidCoordinates, publicStatusColor } from "../publicApi";
@@ -21,20 +24,99 @@ interface PlantPinProperties {
   school: string;
   /** Валидированный цвет маркера (publicStatusColor) для paint ["get", "color"]. */
   color: string;
+  /** Индекс статуса в каталоге карты — для clusterProperties-агрегации. */
+  statusIndex: number;
   statusName: string;
   statusColor: string;
   url: string;
 }
 
+/** Статус каталога карты и ключ его счётчика в clusterProperties. */
+interface StatusDef {
+  key: string;
+  name: string;
+  /** Валидированный цвет — им красятся сектора диаграммы и точки. */
+  color: string;
+  countProp: string;
+}
+
+/** Состояние нативных слоёв и DOM-маркеров кластеров, живущих вне React-дерева. */
+interface ClusterRuntime {
+  map: MapLibreMap;
+  /** Статусы вшиваются в clusterProperties при создании источника — смена состава требует пересоздания. */
+  signature: string;
+  statusDefs: StatusDef[];
+  /** Кеш donut-маркеров по cluster_id (как в reference-примере MapLibre). */
+  markers: Map<number, Marker>;
+  markersOnScreen: Map<number, Marker>;
+  onPointClick: (event: MapLayerMouseEvent) => void;
+  onEnter: () => void;
+  onLeave: () => void;
+  onMove: () => void;
+  onMoveEnd: () => void;
+  onData: (event: MapSourceDataEvent | MapStyleDataEvent) => void;
+}
+
 const PLANTS_SOURCE = "plants";
-const PLANTS_CLUSTER_LAYER = "plants-clusters";
-const PLANTS_CLUSTER_COUNT_LAYER = "plants-cluster-count";
 const PLANTS_LAYER = "plants-points";
 
-// Зелёная шкала кластеров — tint/base/shade основного цвета темы (#2e8060).
-const CLUSTER_COLOR_SMALL = "#438d70";
-const CLUSTER_COLOR_MEDIUM = "#2e8060";
-const CLUSTER_COLOR_LARGE = "#287154";
+/** Ключ группы статуса — тот же, что в легенде: имя + валидированный цвет. */
+function statusGroupKey(plant: Pick<PublicMapPlant, "status">): string {
+  return `${plant.status.name}:${publicStatusColor(plant.status.color)}`;
+}
+
+/**
+ * SVG donut-диаграмма кластера: сектора — доли статусов в их цветах,
+ * в центре на белом круге — общее число растений. Геометрия секторов
+ * повторяет reference-пример MapLibre «HTML clusters with custom properties».
+ */
+function createClusterDonutElement(counts: number[], colors: string[]): HTMLElement {
+  const offsets: number[] = [];
+  let total = 0;
+  for (const count of counts) {
+    offsets.push(total);
+    total += count;
+  }
+  const fontSize = total >= 1000 ? 18 : total >= 100 ? 15 : total >= 10 ? 13 : 12;
+  const radius = total >= 1000 ? 40 : total >= 100 ? 30 : total >= 10 ? 22 : 16;
+  const radiusInner = Math.round(radius * 0.6);
+  const diameter = radius * 2;
+
+  const segment = (start: number, end: number, color: string): string => {
+    // Полный круг ломает arc-команду — чуть уменьшаем конец, как в reference.
+    const fixedEnd = end - start === 1 ? end - 0.00001 : end;
+    const a0 = 2 * Math.PI * (start - 0.25);
+    const a1 = 2 * Math.PI * (fixedEnd - 0.25);
+    const x0 = Math.cos(a0);
+    const y0 = Math.sin(a0);
+    const x1 = Math.cos(a1);
+    const y1 = Math.sin(a1);
+    const largeArc = fixedEnd - start > 0.5 ? 1 : 0;
+    return `<path d="M ${radius + radiusInner * x0} ${radius + radiusInner * y0}`
+      + ` L ${radius + radius * x0} ${radius + radius * y0}`
+      + ` A ${radius} ${radius} 0 ${largeArc} 1 ${radius + radius * x1} ${radius + radius * y1}`
+      + ` L ${radius + radiusInner * x1} ${radius + radiusInner * y1}`
+      + ` A ${radiusInner} ${radiusInner} 0 ${largeArc} 0 ${radius + radiusInner * x0} ${radius + radiusInner * y0}`
+      + `" fill="${color}" />`;
+  };
+
+  const parts: string[] = [];
+  for (let i = 0; i < counts.length; i += 1) {
+    if (counts[i] === 0) continue;
+    parts.push(segment(offsets[i] / total, (offsets[i] + counts[i]) / total, colors[i]));
+  }
+  const svg = `<svg width="${diameter}" height="${diameter}" viewBox="0 0 ${diameter} ${diameter}"`
+    + ` text-anchor="middle" style="font: ${fontSize}px sans-serif; display: block">`
+    + parts.join("")
+    + `<circle cx="${radius}" cy="${radius}" r="${radiusInner}" fill="white" />`
+    + `<text dominant-baseline="central" transform="translate(${radius}, ${radius})"`
+    + ` fill="#243b33" font-weight="600">${total}</text></svg>`;
+
+  const element = document.createElement("div");
+  element.className = "public-map-cluster";
+  element.innerHTML = svg;
+  return element;
+}
 
 function PlantPopupCard({ properties, onOpen }: { properties: PlantPinProperties; onOpen: () => void }) {
   return <div className="public-plant-popup">
@@ -53,6 +135,9 @@ export function PublicMapPage() {
   const [mapVersion, setMapVersion] = useState(0);
   const [map, setMap] = useState<MapLibreMap | null>(null);
   const popupRef = useRef<{ popup: Popup; root: Root } | null>(null);
+  // Источник/слои/маркеры живут вне React-дерева; рантайм-реестр нужен, чтобы
+  // обновлять данные источника и снимать обработчики при пересоздании.
+  const clusterRuntimeRef = useRef<ClusterRuntime | null>(null);
   const navigate = useNavigate();
   const query = useQuery({
     queryKey: ["public", "plants", "map"],
@@ -69,14 +154,37 @@ export function PublicMapPage() {
     `${plant.status.name}:${publicStatusColor(plant.status.color)}`, plant.status,
   ])).values()];
 
-  // Слои растений: обновляем данные источника, а обработчики навешиваем один раз.
-  // Сама кластеризация выполняется в worker'е MapLibre, поэтому сотни точек
+  // Кластеризация — общая для всех статусов: состав кластера виден по секторам
+  // donut-диаграммы, поэтому точки разных статусов объединяются, но доли
+  // здоровых/требующих ухода/замены читаются на любом зуме и не скрывают друг
+  // друга (в отличие от раздельных кластеров, где совпадающие круги перекрывались).
+  // Сама агрегация выполняется в worker'е MapLibre, поэтому сотни точек
   // не превращаются в сотни DOM-маркеров и не блокируют UI-поток.
   useEffect(() => {
     if (!map) return;
+
+    // Каталог статусов из данных. Сортировка ключа — детерминированный порядок
+    // секторов диаграммы и индексов в clusterProperties.
+    const defByKey = new Map<string, StatusDef>();
+    for (const plant of plants) {
+      const key = statusGroupKey(plant);
+      if (!defByKey.has(key)) {
+        defByKey.set(key, {
+          key,
+          name: plant.status.name,
+          color: publicStatusColor(plant.status.color),
+          countProp: `statusCount${defByKey.size}`,
+        });
+      }
+    }
+    const statusDefs = [...defByKey.values()].sort((a, b) => a.key.localeCompare(b.key))
+      .map((def, index) => ({ ...def, countProp: `statusCount${index}` }));
+    const indexByKey = new Map(statusDefs.map((def, index) => [def.key, index]));
+    const signature = statusDefs.map((def) => def.key).join("|");
+
     const collection: FeatureCollection<Point, PlantPinProperties> = {
       type: "FeatureCollection",
-      features: plants.map((plant): Feature<Point, PlantPinProperties> => ({
+      features: plants.map((plant) => ({
         type: "Feature",
         geometry: { type: "Point", coordinates: [plant.longitude, plant.latitude] },
         properties: {
@@ -85,106 +193,116 @@ export function PublicMapPage() {
           school: plant.school.name,
           // Цвет маркера для paint-выражения ["get", "color"] одиночной точки.
           color: publicStatusColor(plant.status.color),
+          statusIndex: indexByKey.get(statusGroupKey(plant)) ?? 0,
           statusName: plant.status.name,
           statusColor: plant.status.color,
           url: `/public/plants/${plant.id}`,
         },
       })),
     };
-    const source = map.getSource(PLANTS_SOURCE);
-    if (!source) {
-      map.addSource(PLANTS_SOURCE, {
-        type: "geojson",
-        data: collection,
-        cluster: true,
-        clusterMaxZoom: 14,
-        clusterRadius: 50,
-      });
-      map.addLayer({
-        id: PLANTS_CLUSTER_LAYER,
-        type: "circle",
-        source: PLANTS_SOURCE,
-        filter: ["has", "point_count"],
-        paint: {
-          // Нейтральная зелёная шкала по размеру кластера: чем больше точек,
-          // тем темнее и крупнее круг. Одиночные точки остаются статусными.
-          "circle-color": [
-            "step", ["get", "point_count"],
-            CLUSTER_COLOR_SMALL,
-            10, CLUSTER_COLOR_MEDIUM,
-            50, CLUSTER_COLOR_LARGE,
-          ],
-          "circle-radius": [
-            "step", ["get", "point_count"],
-            16,
-            10, 22,
-            50, 30,
-          ],
-          "circle-opacity": 0.92,
-          "circle-stroke-color": "#f4f6f3",
-          "circle-stroke-width": 2,
-        },
-      });
-      map.addLayer({
-        id: PLANTS_CLUSTER_COUNT_LAYER,
-        type: "symbol",
-        source: PLANTS_SOURCE,
-        filter: ["has", "point_count"],
-        layout: {
-          "text-field": "{point_count_abbreviated}",
-          // Glyphs-url у растрового стиля нет: MapLibre 6 растеризует
-          // такие ASCII-подписи локально, внешний font-server не нужен.
-          "text-font": ["Open Sans Semibold"],
-          "text-size": 12,
-          // Число не должно пропадать из-за соседних кластеров: без него круг
-          // остаётся кликабельным, но становится непонятным для пользователя.
-          "text-allow-overlap": true,
-        },
-        paint: {
-          "text-color": "#ffffff",
-        },
-      });
-      map.addLayer({
-        id: PLANTS_LAYER,
-        type: "circle",
-        source: PLANTS_SOURCE,
-        filter: ["!", ["has", "point_count"]],
-        paint: {
-          "circle-radius": 9,
-          "circle-color": ["get", "color"],
-          "circle-opacity": 0.95,
-          "circle-stroke-color": "#243b33",
-          "circle-stroke-width": 2,
-        },
-      });
 
-      for (const layer of [PLANTS_CLUSTER_LAYER, PLANTS_LAYER]) {
-        map.on("mouseenter", layer, () => { map.getCanvas().style.cursor = "pointer"; });
-        map.on("mouseleave", layer, () => { map.getCanvas().style.cursor = ""; });
+    // Реестр привязан к инстансу карты: после пересоздания MapView (retry
+    // тайлов) старые source/layer не существуют — рантайм просто выбрасывается.
+    if (clusterRuntimeRef.current?.map !== map) clusterRuntimeRef.current = null;
+
+    const teardownRuntime = (runtime: ClusterRuntime) => {
+      runtime.map.off("click", PLANTS_LAYER, runtime.onPointClick);
+      runtime.map.off("mouseenter", PLANTS_LAYER, runtime.onEnter);
+      runtime.map.off("mouseleave", PLANTS_LAYER, runtime.onLeave);
+      runtime.map.off("move", runtime.onMove);
+      runtime.map.off("moveend", runtime.onMoveEnd);
+      runtime.map.off("data", runtime.onData);
+      for (const marker of runtime.markers.values()) marker.remove();
+      if (runtime.map.getLayer(PLANTS_LAYER)) runtime.map.removeLayer(PLANTS_LAYER);
+      if (runtime.map.getSource(PLANTS_SOURCE)) runtime.map.removeSource(PLANTS_SOURCE);
+    };
+
+    const existing = clusterRuntimeRef.current;
+    if (existing && existing.signature === signature) {
+      // Состав статусов прежний: просто подменяем данные. Кеш маркеров сбрасываем —
+      // cluster_id в новых данных может означать совсем другой кластер.
+      const source = map.getSource(PLANTS_SOURCE) as GeoJSONSource | undefined;
+      if (source) {
+        for (const marker of existing.markersOnScreen.values()) marker.remove();
+        existing.markers.clear();
+        existing.markersOnScreen.clear();
+        void source.setData(collection);
+      }
+    } else {
+      if (existing) teardownRuntime(existing);
+
+      const clusterProperties: Record<string, unknown> = {};
+      for (const [index, def] of statusDefs.entries()) {
+        // Отдельный счётчик на каждый статус: сколько точек этого статуса в кластере.
+        clusterProperties[def.countProp] = ["+", ["case", ["==", ["get", "statusIndex"], index], 1, 0]];
       }
 
-      // Нативное поведение кластеров MapLibre: клик зумит карту до зума,
-      // на котором этот кластер раскрывается.
-      map.on("click", PLANTS_CLUSTER_LAYER, (event) => {
-        const feature = event.features?.[0];
-        if (!feature?.geometry || feature.geometry.type !== "Point") return;
-        const clusterId = feature.properties?.cluster_id;
-        if (typeof clusterId !== "number") return;
-        const clusteredSource = map.getSource(PLANTS_SOURCE) as GeoJSONSource | undefined;
-        if (!clusteredSource) return;
-        popupRef.current?.popup.remove();
-        const [lng, lat] = feature.geometry.coordinates;
-        void clusteredSource.getClusterExpansionZoom(clusterId)
-          .then((zoom) => {
-            map.easeTo({ center: [lng, lat], zoom });
-          })
-          .catch(() => {
-            // Источник мог обновиться/удалиться во время запроса в worker —
-            // это не пользовательская ошибка, просто пропускаем устаревший клик.
-          });
-      });
+      const runtime: ClusterRuntime = {
+        map,
+        signature,
+        statusDefs,
+        markers: new Map(),
+        markersOnScreen: new Map(),
+        onPointClick: () => undefined,
+        onEnter: () => { map.getCanvas().style.cursor = "pointer"; },
+        onLeave: () => { map.getCanvas().style.cursor = ""; },
+        onMove: () => undefined,
+        onMoveEnd: () => undefined,
+        onData: () => undefined,
+      };
 
-      map.on("click", PLANTS_LAYER, (event) => {
+      // Долевые счётчики обновляются в worker'е вместе с кластеризацией.
+      const updateMarkers = () => {
+        if (!map.getSource(PLANTS_SOURCE)) return;
+        const newMarkers = new Map<number, Marker>();
+        for (const feature of map.querySourceFeatures(PLANTS_SOURCE)) {
+          const properties = feature.properties as ({ cluster?: boolean; cluster_id?: number } & Record<string, number>) | null;
+          if (!properties?.cluster || typeof properties.cluster_id !== "number") continue;
+          if (feature.geometry.type !== "Point") continue;
+          const clusterId = properties.cluster_id;
+          if (newMarkers.has(clusterId)) continue;
+          const coordinates = feature.geometry.coordinates as [number, number];
+
+          let marker = runtime.markers.get(clusterId);
+          if (!marker) {
+            const counts = statusDefs.map((def) => Number(properties[def.countProp]) || 0);
+            const element = createClusterDonutElement(counts, statusDefs.map((def) => def.color));
+            element.addEventListener("click", (event) => {
+              // Клик по диаграмме — нативное поведение кластеров MapLibre:
+              // зум до уровня, на котором этот кластер раскрывается.
+              event.stopPropagation();
+              popupRef.current?.popup.remove();
+              const clusteredSource = map.getSource(PLANTS_SOURCE) as GeoJSONSource | undefined;
+              if (!clusteredSource) return;
+              void clusteredSource.getClusterExpansionZoom(clusterId)
+                .then((zoom) => {
+                  map.easeTo({ center: coordinates, zoom });
+                })
+                .catch(() => {
+                  // Источник мог обновиться/удалиться во время запроса в worker —
+                  // это не пользовательская ошибка, просто пропускаем устаревший клик.
+                });
+            });
+            marker = new Marker({ element }).setLngLat(coordinates);
+            runtime.markers.set(clusterId, marker);
+          }
+          newMarkers.set(clusterId, marker);
+          if (!runtime.markersOnScreen.has(clusterId)) marker.addTo(map);
+        }
+        for (const [id, marker] of runtime.markersOnScreen) {
+          if (!newMarkers.has(id)) marker.remove();
+        }
+        runtime.markersOnScreen = newMarkers;
+      };
+
+      runtime.onMove = updateMarkers;
+      runtime.onMoveEnd = updateMarkers;
+      runtime.onData = (event: MapSourceDataEvent | MapStyleDataEvent) => {
+        if (!("sourceId" in event) || event.sourceId !== PLANTS_SOURCE || !event.isSourceLoaded) return;
+        updateMarkers();
+      };
+
+      runtime.onPointClick = (event: MapLayerMouseEvent) => {
         const feature = event.features?.[0];
         if (!feature?.geometry || feature.geometry.type !== "Point") return;
         const properties = feature.properties as PlantPinProperties;
@@ -200,10 +318,42 @@ export function PublicMapPage() {
         root.render(<PlantPopupCard properties={properties} onOpen={() => { popup.remove(); navigate(properties.url); }} />);
         popup.on("close", () => root.unmount());
         popupRef.current = { popup, root };
+      };
+
+      map.addSource(PLANTS_SOURCE, {
+        type: "geojson",
+        data: collection,
+        cluster: true,
+        clusterMaxZoom: 14,
+        clusterRadius: 50,
+        clusterProperties: clusterProperties as never,
       });
-    } else {
-      void (source as GeoJSONSource).setData(collection);
+      map.addLayer({
+        id: PLANTS_LAYER,
+        type: "circle",
+        source: PLANTS_SOURCE,
+        filter: ["!", ["has", "point_count"]],
+        paint: {
+          // Одиночная точка всегда одного статуса — смешения нет по построению.
+          "circle-radius": 9,
+          "circle-color": ["get", "color"],
+          "circle-opacity": 0.95,
+          "circle-stroke-color": "#243b33",
+          "circle-stroke-width": 2,
+        },
+      });
+
+      map.on("click", PLANTS_LAYER, runtime.onPointClick);
+      map.on("mouseenter", PLANTS_LAYER, runtime.onEnter);
+      map.on("mouseleave", PLANTS_LAYER, runtime.onLeave);
+      map.on("move", runtime.onMove);
+      map.on("moveend", runtime.onMoveEnd);
+      map.on("data", runtime.onData);
+      updateMarkers();
+
+      clusterRuntimeRef.current = runtime;
     }
+
     // Метки важнее стартового фолбэка: вписываем все растения в кадр.
     if (plants.length > 0) {
       const bounds = new LngLatBounds();

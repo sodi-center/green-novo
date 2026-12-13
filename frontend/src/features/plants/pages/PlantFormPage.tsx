@@ -7,7 +7,8 @@ import { mapOutline } from "ionicons/icons";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useParams } from "react-router-dom";
 
-import type { Plant, PlantWrite } from "../../../shared/api/types";
+import { fetchResponsibleStudentOptions } from "../../../shared/api/auth";
+import type { Plant, PlantWrite, UserRef } from "../../../shared/api/types";
 import { SectionTitle } from "../../../shared/components/SectionTitle";
 import { useAuthStore } from "../../../shared/stores/auth";
 import { fetchPlant, fetchReferences, plantError, savePlant } from "../api";
@@ -18,6 +19,7 @@ type References = Awaited<ReturnType<typeof fetchReferences>>;
 type FormValues = Omit<PlantWrite,
   "status_id" | "latitude" | "longitude" | "soil_moisture_target_percent"
 > & {
+  responsible_user_id: number | null;
   status_id: number | null;
   latitude: string;
   longitude: string;
@@ -52,9 +54,14 @@ function invalidClass(error: string | undefined): string | undefined {
   return error ? "ion-invalid ion-touched" : undefined;
 }
 
+function responsibleUserLabel(user: UserRef): string {
+  return user.name ? `${user.name} (${user.username})` : user.username;
+}
+
 function formValues(plant: Plant | undefined, references: References): FormValues {
   return {
     name: plant?.name ?? "",
+    responsible_user_id: plant?.responsible_user?.user_id ?? null,
     species_id: plant?.species?.id ?? null,
     status_id: plant?.status.id ?? references.statuses[0]?.id ?? null,
     phenophase_id: plant?.phenophase?.id ?? null,
@@ -86,6 +93,33 @@ function PlantForm({ plant, references, unavailable, refreshSpecies, refreshing 
   const [pickerOpen, setPickerOpen] = useState(false);
   const [values, setValues] = useState(() => formValues(plant, references));
   const baseline = useRef(values);
+  const canEditResponsible = user?.role === "teacher" || user?.role === "admin";
+  const firstTeacherSchoolId = user?.role === "teacher"
+    ? user.profile.schools
+      .map((school) => Number(school.id))
+      .filter((schoolId) => Number.isSafeInteger(schoolId))
+      .sort((left, right) => left - right)[0]
+    : undefined;
+  // При создании backend выбирает первую действующую школу учителя по id.
+  // При редактировании школа уже известна из карточки.
+  const responsibleSchoolId = plant?.school.id ?? (
+    firstTeacherSchoolId === undefined ? undefined : String(firstTeacherSchoolId)
+  );
+  const responsibleStudents = useQuery({
+    networkMode: "always",
+    queryKey: ["auth", user?.id, "responsible-students", responsibleSchoolId ?? "all"],
+    queryFn: ({ signal }) => fetchResponsibleStudentOptions(responsibleSchoolId, signal),
+    enabled: canEditResponsible && responsibleSchoolId !== undefined,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: true,
+  });
+  const currentResponsible = plant?.responsible_user ?? null;
+  const fetchedResponsibleOptions = responsibleStudents.data ?? [];
+  const currentResponsibleMissing = currentResponsible !== null
+    && !fetchedResponsibleOptions.some((option) => option.user_id === currentResponsible.user_id);
+  const responsibleOptions = currentResponsible && currentResponsibleMissing
+    ? [...fetchedResponsibleOptions, currentResponsible]
+    : fetchedResponsibleOptions;
   useEffect(() => {
     if (dirtyFields.current.size === 0) {
       baseline.current = formValues(plant, references);
@@ -185,6 +219,7 @@ function PlantForm({ plant, references, unavailable, refreshSpecies, refreshing 
       soil_type: soil,
       soil_moisture_target_percent: moisture,
       use_weather_forecast: values.use_weather_forecast,
+      ...(canEditResponsible ? { responsible_user_id: values.responsible_user_id } : {}),
     };
     mutation.mutate(plant
       ? Object.fromEntries(Object.entries(payload).filter(([field]) => dirtyFields.current.has(field as keyof FormValues)))
@@ -263,6 +298,43 @@ function PlantForm({ plant, references, unavailable, refreshSpecies, refreshing 
           <IonSelectOption key={phase.id} value={phase.id}>{phase.name}</IonSelectOption>
         ))}
       </IonSelect>
+      {canEditResponsible ? (
+        <>
+          <IonSelect label="Ответственный ученик" labelPlacement="stacked" fill="outline"
+            className={invalidClass(fieldErrors.responsible_user_id)} errorText={fieldErrors.responsible_user_id}
+            value={values.responsible_user_id ?? ""}
+            disabled={busy || responsibleStudents.isLoading || responsibleStudents.isError}
+            cancelText="Отмена" okText="Выбрать"
+            onIonChange={(event) => setValue(
+              "responsible_user_id", event.detail.value === "" ? null : Number(event.detail.value),
+            )}>
+            <IonSelectOption value="">Не назначен</IonSelectOption>
+            {responsibleOptions.map((option) => (
+              <IonSelectOption key={option.user_id} value={option.user_id}>
+                {responsibleUserLabel(option)}
+                {currentResponsibleMissing && option.user_id === currentResponsible?.user_id
+                  ? " (текущий, вне списка)" : ""}
+              </IonSelectOption>
+            ))}
+          </IonSelect>
+          {responsibleStudents.isLoading && (
+            <IonNote className="hint">Загрузка списка подотчётных учеников…</IonNote>
+          )}
+          {responsibleStudents.isError && (
+            <PlantError error={responsibleStudents.error}
+              retry={() => { void responsibleStudents.refetch(); }} />
+          )}
+          {!responsibleStudents.isLoading && !responsibleStudents.isError && responsibleOptions.length === 0 && (
+            <IonNote className="hint">В подотчётных классах пока нет активных учеников.</IonNote>
+          )}
+        </>
+      ) : plant ? (
+        <>
+          <IonInput label="Ответственный ученик" labelPlacement="stacked" fill="outline" readonly
+            value={plant.responsible_user ? responsibleUserLabel(plant.responsible_user) : "Не назначен"} />
+          <IonNote className="hint">Ответственного назначает учитель школы или администратор.</IonNote>
+        </>
+      ) : null}
       <IonInput label="Тип почвы" labelPlacement="stacked" fill="outline"
         className={invalidClass(fieldErrors.soil_type)} errorText={fieldErrors.soil_type}
         maxlength={100} value={values.soil_type} disabled={busy}

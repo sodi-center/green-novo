@@ -113,6 +113,7 @@ export interface Plant {
 
 export interface PlantWrite {
   name: string;
+  responsible_user_id?: number | null;
   species_id: number | null;
   status_id: number;
   phenophase_id: number | null;
