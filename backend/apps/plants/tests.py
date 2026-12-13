@@ -431,13 +431,15 @@ class PlantsApiTests(APITestCase):
         self.assertEqual(response.data["species"]["name"], "Дуб пушистый")
 
     def test_update_own_plant(self):
-        """Своя карточка редактируется; проекции полива/удобрения — read-only."""
+        """Своя карточка редактируется; системные проекции ухода — read-only."""
         response = self.client.patch(
             reverse("plants-detail", args=[self.plant1.pk]),
             {
                 "name": "Дуб у спортзала (обновлён)",
                 "status_id": self.needs_care.pk,
                 "last_watering_at": "2026-12-07T10:00:00Z",
+                "last_pruning_at": "2026-12-08T10:00:00Z",
+                "last_fertilizing_at": "2026-12-09T10:00:00Z",
                 "school": self.school2.pk,
             },
             format="json",
@@ -447,8 +449,10 @@ class PlantsApiTests(APITestCase):
         self.plant1.refresh_from_db()
         self.assertEqual(self.plant1.name, "Дуб у спортзала (обновлён)")
         self.assertEqual(self.plant1.status, self.needs_care)
-        # Проекция полива и школа вручную не редактируются
+        # Проекции ухода и школа вручную не редактируются
         self.assertIsNone(self.plant1.last_watering_at)
+        self.assertIsNone(self.plant1.last_pruning_at)
+        self.assertIsNone(self.plant1.last_fertilizing_at)
         self.assertEqual(self.plant1.school, self.school1)
 
     def test_update_other_school_plant_not_found(self):

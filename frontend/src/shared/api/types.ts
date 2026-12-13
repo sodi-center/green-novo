@@ -119,7 +119,6 @@ export interface PlantWrite {
   phenophase_id: number | null;
   place_description: string;
   planting_date: string;
-  last_pruning_at: string | null;
   latitude: number;
   longitude: number;
   soil_type: string;
