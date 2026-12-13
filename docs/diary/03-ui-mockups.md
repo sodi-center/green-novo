@@ -24,6 +24,7 @@
 
 <!-- Один экран — один раздел: ASCII-каркас или ссылка на макет (Figma / скриншот).
      Под каркасом — заметки по состояниям: пустой список, загрузка, ошибка, оффлайн (Dexie). -->
+https://www.figma.com/design/SDAy2esn2hn0pmuK1sFeDy/Untitled?node-id=0-1&t=tXSLpbbiLBU5sy7m-0
 
 ### Лента наблюдений
 
