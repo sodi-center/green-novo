@@ -156,6 +156,8 @@ function PhotoUploadForm({ plantId, userId, count }: { plantId: number; userId: 
 
 export function PhotoGallery({ plant }: { plant: Plant }) {
   const user = useAuthStore((state) => state.user);
+  const staff = user?.role === "teacher" || user?.role === "admin";
+  const canUpload = !!user && (staff || plant.publication_status === "draft");
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const photos = (plant.photos ?? []).filter((photo) => !photo.archived_at).sort((a, b) =>
     new Date(b.taken_at ?? b.created_at).getTime() - new Date(a.taken_at ?? a.created_at).getTime() || b.id - a.id,
@@ -174,7 +176,9 @@ export function PhotoGallery({ plant }: { plant: Plant }) {
       </div>
       {plant.archived_at
         ? <p><IonNote>Растение в архиве. Просмотр и загрузка фотографий недоступны.</IonNote></p>
-        : user && <PhotoUploadForm key={`${user.id}:${plant.id}`} plantId={plant.id} userId={user.id} count={photos.length} />}
+        : canUpload && user
+          ? <PhotoUploadForm key={`${user.id}:${plant.id}`} plantId={plant.id} userId={user.id} count={photos.length} />
+          : <p><IonNote>Фотографии можно добавлять к черновику. После отправки на модерацию это делает учитель или администратор.</IonNote></p>}
       <IonModal isOpen={!!selected && !!user} onDidDismiss={() => setSelectedId(null)}>
         <IonHeader><IonToolbar>
           <IonTitle>Фотография растения</IonTitle>

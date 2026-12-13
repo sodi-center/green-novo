@@ -231,8 +231,8 @@ class PlantSerializer(serializers.ModelSerializer):
 
     Школа не редактируется: подставляется из профиля автора при создании
     (perform_create во view, в сериализатор приходит через context["school"]).
-    Даты последнего полива и удобрения — read-only проекции из журналов
-    watering/diary (docs/plants/02-data-model.md).
+    Даты последнего полива, кронирования и удобрения — read-only проекции
+    из журналов ухода (docs/plants/02-data-model.md).
     """
 
     school = serializers.SerializerMethodField()
@@ -291,8 +291,9 @@ class PlantSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = [
             "id", "school", "project", "species", "status", "phenophase",
-            "responsible_user", "last_watering_at", "last_fertilizing_at",
-            "created_at", "updated_at", "archived_at", "publication_status",
+            "responsible_user", "last_watering_at", "last_pruning_at",
+            "last_fertilizing_at", "created_at", "updated_at", "archived_at",
+            "publication_status",
         ]
 
     @extend_schema_field(PhotoSerializer(many=True))

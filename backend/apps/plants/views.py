@@ -2,7 +2,7 @@ import json
 
 from django.core.exceptions import ValidationError as ModelValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Prefetch
+from django.db.models import Prefetch, Q
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -184,8 +184,7 @@ class PlantViewSet(
     @transaction.atomic
     def update(self, request, *args, **kwargs):
         plant = self.get_object()
-        if plant.publication_status == PublicationStatus.PUBLISHED:
-            self.require_moderator()
+        self.require_moderator_for_moderated_plant(plant)
         return super().update(request, *args, **kwargs)
 
     def perform_update(self, serializer):
@@ -196,6 +195,12 @@ class PlantViewSet(
     def require_moderator(self):
         if self.request.user.role not in (User.Role.TEACHER, User.Role.ADMIN):
             raise PermissionDenied("Действие доступно только учителю школы или администратору.")
+
+    def require_moderator_for_moderated_plant(self, plant):
+        # После submit карточка ждёт решения модератора: ученик не должен
+        # успеть подменить ни поля, ни фотографии до публикации.
+        if plant.publication_status in (PublicationStatus.PENDING, PublicationStatus.PUBLISHED):
+            self.require_moderator()
 
     def transition(self, plant, source, target):
         if plant.publication_status != source:
@@ -288,6 +293,7 @@ class PlantViewSet(
                 active_photos().filter(plant=plant), many=True,
                 context=self.get_serializer_context(),
             ).data)
+        self.require_moderator_for_moderated_plant(plant)
         if plant.photos.filter(archived_at__isnull=True).count() >= 10:
             raise ValidationError({"detail": "У растения может быть не более 10 активных фото."})
         serializer = PhotoUploadSerializer(data=request.data)
@@ -320,21 +326,28 @@ class PhotoViewSet(viewsets.GenericViewSet):
             plant__school__archived_at__isnull=True,
         ).select_related("plant")
         user = self.request.user
+        if self.action == "content":
+            queryset = queryset.filter(archived_at__isnull=True).exclude(
+                has_children=True, consent=False,
+            )
+            published = Q(plant__publication_status=PublicationStatus.PUBLISHED)
+            if not user.is_authenticated:
+                return queryset.filter(published)
+            if not user.is_active or user.is_archived:
+                # Просроченный или отозванный доступ не может закрыть уже
+                # публичное фото: анонимный запрос отдал бы тот же контент.
+                return queryset.filter(published)
+            if user.role == User.Role.ADMIN:
+                return queryset
+            return queryset.filter(
+                Q(plant__school_id__in=user_school_ids(user)) | published,
+            )
         if not user.is_authenticated:
-            if self.action == "content":
-                return queryset.filter(
-                    plant__publication_status=PublicationStatus.PUBLISHED,
-                    archived_at__isnull=True,
-                ).exclude(has_children=True, consent=False)
             return queryset.none()
         if not user.is_active or user.is_archived:
             return queryset.none()
         if user.role != User.Role.ADMIN:
             queryset = queryset.filter(plant__school_id__in=user_school_ids(user))
-        if self.action == "content":
-            queryset = queryset.filter(archived_at__isnull=True).exclude(
-                has_children=True, consent=False,
-            )
         return queryset
 
     @extend_schema(request=None, responses=PhotoSerializer)

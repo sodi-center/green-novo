@@ -179,9 +179,8 @@ class Plant(BaseModel):
       - школа подставляется из профиля автора при создании и не меняется;
       - вид — только из справочника Species; NULL = вид не подтверждён,
         переход NULL → значение выполняется через одобрение заявки;
-      - last_watering_at / last_fertilizing_at — read-only проекции из
-        WateringLog (watering) и записей дневника (diary), вручную и через
-        API не редактируются;
+      - last_watering_at / last_pruning_at / last_fertilizing_at — read-only
+        проекции из журналов ухода, вручную и через API не редактируются;
       - записи не удаляются физически — архивирование archive()/restore().
     """
 

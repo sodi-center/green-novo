@@ -44,7 +44,12 @@ class PlantPhotosApiTests(APITestCase):
         cls.foreign_student = make_student("S0301", foreign_class)
         cls.healthy, _, _, _ = make_reference()
         cls.plant = make_plant(cls.school, cls.healthy)
+        cls.pending = make_plant(cls.school, cls.healthy, publication_status="pending")
         cls.published = make_plant(cls.school, cls.healthy, publication_status="published")
+        cls.foreign_draft = make_plant(cls.foreign_school, cls.healthy)
+        cls.foreign_pending = make_plant(
+            cls.foreign_school, cls.healthy, publication_status="pending",
+        )
         cls.foreign = make_plant(cls.foreign_school, cls.healthy, publication_status="published")
         cls.archived = make_plant(cls.school, cls.healthy, publication_status="published")
         cls.archived.archive()
@@ -205,6 +210,20 @@ class PlantPhotosApiTests(APITestCase):
         self._upload(target=self.foreign)
         self._upload(target=self.archived, expected=(400, 404))
 
+    def test_pending_and_published_photo_upload_require_moderator(self):
+        """Ученик добавляет фото только к черновику: pending/published ждут модератора."""
+        self._auth(self.student)
+        self._upload(target=self.plant)
+        for target in (self.pending, self.published):
+            with self.subTest(student_target=target.publication_status):
+                response = self._upload(target=target, expected=(403,))
+                self.assertIn("учителю школы или администратору", str(response.data))
+
+        self._auth(self.teacher)
+        for target in (self.plant, self.pending, self.published):
+            with self.subTest(moderator_target=target.publication_status):
+                self._upload(target=target)
+
     def test_ten_active_photos_limit_is_per_plant_and_archive_frees_slot(self):
         photos = [self._photo() for _ in range(9)]
         self._photo(plant=self.published)
@@ -264,13 +283,47 @@ class PlantPhotosApiTests(APITestCase):
                      self.foreign_student):
             self._auth(user)
             for photo in (private, public, consented, unsafe):
+                publicly_visible = photo in (public, consented)
                 allowed = user in (self.student, self.teacher, self.admin) and photo != unsafe
-                allowed |= user is None and photo in (public, consented)
+                allowed |= user is None and publicly_visible
+                allowed |= user in (self.outsider, self.foreign_student) and publicly_visible
                 for query in ("", "?thumbnail=1", "?public=1", "?thumbnail=1&public=1"):
                     with self.subTest(user=user, photo=photo.pk, query=query):
                         response = self.client.get(self._photo_url(photo) + query)
                         self.assertEqual(response.status_code, 200 if allowed else 404)
                         response.close()
+
+    def test_foreign_school_reads_only_safe_published_photo_content(self):
+        """Логин чужой школы не закрывает published, но draft/pending остаются школьными."""
+        foreign_draft = self._photo(plant=self.foreign_draft)
+        foreign_pending = self._photo(plant=self.foreign_pending)
+        foreign_published = self._photo(plant=self.foreign)
+        foreign_unsafe = self._photo(
+            plant=self.foreign, has_children=True, consent=False,
+        )
+        foreign_consented = self._photo(
+            plant=self.foreign, has_children=True, consent=True,
+        )
+        own_school_users = (self.outsider, self.foreign_student)
+        for user in (self.student, self.teacher, self.admin, *own_school_users):
+            self._auth(user)
+            with self.subTest(user=user.username, photo="published"):
+                response = self.client.get(self._photo_url(foreign_published))
+                self.assertEqual(response.status_code, 200)
+                response.close()
+            with self.subTest(user=user.username, photo="published-consented"):
+                response = self.client.get(self._photo_url(foreign_consented))
+                self.assertEqual(response.status_code, 200)
+                response.close()
+            with self.subTest(user=user.username, photo="published-without-consent"):
+                response = self.client.get(self._photo_url(foreign_unsafe))
+                self.assertEqual(response.status_code, 404)
+            for photo in (foreign_draft, foreign_pending):
+                expected = 200 if user in own_school_users or user == self.admin else 404
+                with self.subTest(user=user.username, photo=photo.plant.publication_status):
+                    response = self.client.get(self._photo_url(photo))
+                    self.assertEqual(response.status_code, expected)
+                    response.close()
 
     def test_expired_jwt_does_not_break_public_photo_content(self):
         """Публичное фото опубликованного растения отдаётся даже с просроченным JWT."""
@@ -325,7 +378,8 @@ class PlantPhotosApiTests(APITestCase):
             self.assertEqual(self.client.post(self._photo_url(project_only, "archive")).status_code,
                              404)
 
-    def test_revoked_membership_or_teacher_approval_does_not_use_public_fallback(self):
+    def test_revoked_membership_blocks_writes_but_not_already_public_content(self):
+        """Отзыв членства закрывает запись; опубликованное фото остаётся публичным."""
         photo = self._photo(plant=self.published)
         teacher_membership = SchoolMembership.objects.get(teacher__user=self.teacher)
         student_membership = ClassMembership.objects.get(student__user=self.student)
@@ -339,7 +393,9 @@ class PlantPhotosApiTests(APITestCase):
             try:
                 self._auth(user)
                 self._upload(target=self.published, expected=(403, 404))
-                self.assertIn(self.client.get(self._photo_url(photo)).status_code, (403, 404))
+                response = self.client.get(self._photo_url(photo))
+                self.assertEqual(response.status_code, 200)
+                response.close()
                 response = self.client.post(self._photo_url(photo, "archive"))
                 self.assertIn(response.status_code, (403, 404))
                 photo.refresh_from_db()
