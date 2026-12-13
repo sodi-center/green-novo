@@ -130,7 +130,8 @@ export async function actOnPlant(id: number, action: PlantAction, rejection?: { 
 }
 
 const fieldLabels: Record<string, string> = {
-  name: "Название", species_id: "Вид", status_id: "Состояние", phenophase_id: "Фенофаза",
+  name: "Название", responsible_user_id: "Ответственный ученик",
+  species_id: "Вид", status_id: "Состояние", phenophase_id: "Фенофаза",
   place_description: "Описание места", planting_date: "Дата посадки", last_pruning_at: "Дата кронирования",
   latitude: "Широта", longitude: "Долгота", soil_type: "Тип почвы",
   soil_moisture_target_percent: "Целевая влажность", reason: "Причина", comment: "Комментарий",

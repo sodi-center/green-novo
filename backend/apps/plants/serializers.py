@@ -8,7 +8,9 @@ from django.urls import reverse
 from drf_spectacular.utils import extend_schema_field
 from PIL import Image, ImageOps, UnidentifiedImageError
 from rest_framework import serializers
-from rest_framework.exceptions import NotFound
+from rest_framework.exceptions import NotFound, PermissionDenied
+
+from apps.accounts.models import ClassMembership
 
 from .models import HistoryEntry, Phenophase, Photo, Plant, Project, Request, Species, Status
 from .services import active_photos
@@ -320,6 +322,13 @@ class PlantSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"publication_status": "Используйте действия submit, publish и reject."}
             )
+        request = self.context.get("request")
+        if "responsible_user_id" in self.initial_data and (
+            request is None or request.user.role not in (User.Role.TEACHER, User.Role.ADMIN)
+        ):
+            raise PermissionDenied(
+                "Ответственного ученика назначает учитель школы или администратор."
+            )
         if (
             self.instance is not None
             and self.instance.species_id is None
@@ -328,18 +337,50 @@ class PlantSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"species_id": "Подтверждение неизвестного вида возможно только через заявку."}
             )
-        # Проект привязывается только внутри своей школы. Школа карточки при
-        # создании — из context["school"] (выставляет view), при обновлении —
-        # сама карточка (школа не меняется).
+        # Проект и ответственный привязываются только внутри своей школы.
+        # Школа карточки при создании — из context["school"] (выставляет view),
+        # при обновлении — сама карточка (школа не меняется).
+        if self.instance is not None:
+            school = self.instance.school
+        else:
+            school = self.context.get("school")
         project = attrs.get("project", serializers.empty)
         if project not in (None, serializers.empty):
-            if self.instance is not None:
-                school = self.instance.school
-            else:
-                school = self.context.get("school")
             if school is not None and project.school_id != school.id:
                 raise serializers.ValidationError(
                     {"project_id": "Проект принадлежит другой школе."}
+                )
+        responsible_user = attrs.get("responsible_user", serializers.empty)
+        if responsible_user is not serializers.empty and responsible_user is not None:
+            # Ученик мог сменить класс или быть отчисленным уже после назначения.
+            # Неизменное текущее значение не блокирует правку остальных полей,
+            # но новое назначение всегда проверяется по действующей привязке.
+            unchanged = (
+                self.instance is not None
+                and self.instance.responsible_user_id == responsible_user.pk
+            )
+            valid_assignment = (
+                school is not None
+                and responsible_user.role == User.Role.STUDENT
+                and responsible_user.is_active
+                and not responsible_user.is_archived
+                and ClassMembership.objects.filter(
+                    student__user=responsible_user,
+                    student__archived_at__isnull=True,
+                    archived_at__isnull=True,
+                    school_class__archived_at__isnull=True,
+                    school_class__school=school,
+                    school_class__school__archived_at__isnull=True,
+                ).exists()
+            )
+            if not unchanged and not valid_assignment:
+                raise serializers.ValidationError(
+                    {
+                        "responsible_user_id": (
+                            "Ответственным можно назначить только ученика "
+                            "действующего класса той же школы."
+                        )
+                    }
                 )
         return attrs
 

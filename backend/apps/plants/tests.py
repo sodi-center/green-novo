@@ -517,6 +517,136 @@ class PlantsApiTests(APITestCase):
         plant = Plant.objects.get(pk=plant_id)
         self.assertIsNone(plant.responsible_user)
 
+    def test_responsible_user_must_be_student_of_same_school(self):
+        """Нельзя назначить ученика другой школы или пользователя не со ролью student."""
+        other_class = SchoolClass.objects.create(school=self.school2, name="5А")
+        other_student = make_student("S0002", school_class=other_class)
+
+        response = self.client.post(
+            reverse("plants-list"),
+            self._plant_payload(responsible_user_id=other_student.pk),
+            format="json",
+            **self._auth(self.teacher),
+        )
+        self.assertEqual(response.status_code, http_status.HTTP_400_BAD_REQUEST)
+        self.assertIn("responsible_user_id", response.data)
+
+        response = self.client.post(
+            reverse("plants-list"),
+            self._plant_payload(responsible_user_id=self.teacher.pk),
+            format="json",
+            **self._auth(self.teacher),
+        )
+        self.assertEqual(response.status_code, http_status.HTTP_400_BAD_REQUEST)
+        self.assertIn("responsible_user_id", response.data)
+        self.assertEqual(Plant.objects.count(), 2)  # созданы только plant1/plant2 из setUp
+
+    def test_responsible_user_requires_active_membership(self):
+        """Архивная привязка ученика к классу не даёт нового назначения."""
+        membership = self.student.student_profile.class_memberships.get()
+        membership.archive()
+        response = self.client.post(
+            reverse("plants-list"),
+            self._plant_payload(responsible_user_id=self.student.pk),
+            format="json",
+            **self._auth(self.teacher),
+        )
+        self.assertEqual(response.status_code, http_status.HTTP_400_BAD_REQUEST)
+        self.assertIn("responsible_user_id", response.data)
+
+        membership.restore()
+        response = self.client.post(
+            reverse("plants-list"),
+            self._plant_payload(responsible_user_id=self.student.pk),
+            format="json",
+            **self._auth(self.teacher),
+        )
+        self.assertEqual(response.status_code, http_status.HTTP_201_CREATED)
+
+    def test_admin_can_change_responsible_user(self):
+        """Администратор, как и учитель школы, может назначить ответственного ученика."""
+        response = self.client.patch(
+            reverse("plants-detail", args=[self.plant1.pk]),
+            {"responsible_user_id": self.student.pk},
+            format="json",
+            **self._auth(self.admin),
+        )
+        self.assertEqual(response.status_code, http_status.HTTP_200_OK)
+        self.plant1.refresh_from_db()
+        self.assertEqual(self.plant1.responsible_user, self.student)
+
+    def test_student_cannot_assign_or_change_responsible_user(self):
+        """Ученик не переназначает ответственного ни при создании, ни при правке."""
+        response = self.client.post(
+            reverse("plants-list"),
+            self._plant_payload(responsible_user_id=self.student.pk),
+            format="json",
+            **self._auth(self.student),
+        )
+        self.assertEqual(response.status_code, http_status.HTTP_403_FORBIDDEN)
+        self.assertEqual(Plant.objects.count(), 2)
+
+        response = self.client.patch(
+            reverse("plants-detail", args=[self.plant1.pk]),
+            {"responsible_user_id": self.student.pk},
+            format="json",
+            **self._auth(self.student),
+        )
+        self.assertEqual(response.status_code, http_status.HTTP_403_FORBIDDEN)
+        self.plant1.refresh_from_db()
+        self.assertIsNone(self.plant1.responsible_user)
+
+        self.plant1.responsible_user = self.student
+        self.plant1.save(update_fields=["responsible_user"])
+        response = self.client.patch(
+            reverse("plants-detail", args=[self.plant1.pk]),
+            {"responsible_user_id": None},
+            format="json",
+            **self._auth(self.student),
+        )
+        self.assertEqual(response.status_code, http_status.HTTP_403_FORBIDDEN)
+        self.plant1.refresh_from_db()
+        self.assertEqual(self.plant1.responsible_user, self.student)
+
+    def test_unchanged_responsible_user_does_not_block_other_edits(self):
+        """Прежний ответственный после отвязки от класса не мешает правке карточки."""
+        self.plant1.responsible_user = self.student
+        self.plant1.save(update_fields=["responsible_user"])
+        membership = self.student.student_profile.class_memberships.get()
+        membership.archive()
+
+        response = self.client.patch(
+            reverse("plants-detail", args=[self.plant1.pk]),
+            {
+                "name": "Дуб у спортзала (без смены ответственного)",
+                "responsible_user_id": self.student.pk,
+            },
+            format="json",
+            **self._auth(self.teacher),
+        )
+        self.assertEqual(response.status_code, http_status.HTTP_200_OK)
+        self.plant1.refresh_from_db()
+        self.assertEqual(self.plant1.responsible_user, self.student)
+
+        response = self.client.patch(
+            reverse("plants-detail", args=[self.plant1.pk]),
+            {"responsible_user_id": None},
+            format="json",
+            **self._auth(self.teacher),
+        )
+        self.assertEqual(response.status_code, http_status.HTTP_200_OK)
+        self.plant1.refresh_from_db()
+        self.assertIsNone(self.plant1.responsible_user)
+
+        response = self.client.patch(
+            reverse("plants-detail", args=[self.plant1.pk]),
+            {"responsible_user_id": self.student.pk},
+            format="json",
+            **self._auth(self.teacher),
+        )
+        self.assertEqual(response.status_code, http_status.HTTP_400_BAD_REQUEST)
+        self.assertIn("responsible_user_id", response.data)
+
     def test_create_validation_errors(self):
         """Обязательные поля карточки: название, место, дата посадки, геометка."""
         response = self.client.post(

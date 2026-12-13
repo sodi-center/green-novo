@@ -11,6 +11,7 @@ from .views import (
     ClassDetailView,
     MeView,
     PlatformTokenObtainPairView,
+    ResponsibleStudentOptionsView,
     SchoolClassCreateView,
     SchoolDetailView,
     SchoolDirectoryView,
@@ -64,6 +65,11 @@ urlpatterns = [
     # Регистрация учеников: учитель получает ссылку от invite_uuid класса,
     # ученик по ней создаёт учётную запись или подключается к классу
     path("teacher/classes/", TeacherClassesView.as_view(), name="teacher_classes"),
+    path(
+        "students/responsible-options/",
+        ResponsibleStudentOptionsView.as_view(),
+        name="responsible_student_options",
+    ),
     path(
         "student-registration/class/<uuid:invite_uuid>/",
         StudentRegistrationClassView.as_view(),
