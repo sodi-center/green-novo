@@ -38,23 +38,62 @@ api.interceptors.request.use((config) => {
 
 let refreshing: Promise<string | null> | null = null;
 
-async function refreshAccessToken(): Promise<string | null> {
-  if (!tokens.refresh) return null;
-  try {
-    const { data } = await axios.post("/api/v1/auth/token/refresh/", {
-      refresh: tokens.refresh,
-    });
-    tokens.set(data.access);
-    return data.access as string;
-  } catch {
-    tokens.clear();
-    return null;
+export async function refreshAccessToken(): Promise<string | null> {
+  const refreshToken = tokens.refresh;
+  if (!refreshToken) return null;
+
+  if (!refreshing) {
+    refreshing = (async () => {
+      try {
+        const { data } = await axios.post<{ access: string }>("/api/v1/auth/token/refresh/", {
+          refresh: refreshToken,
+        });
+        tokens.set(data.access);
+        return data.access;
+      } catch {
+        tokens.clear();
+        return null;
+      } finally {
+        refreshing = null;
+      }
+    })();
   }
+  return refreshing;
 }
 
-function redirectToLogin(): void {
+export function isPublicPath(pathname: string = typeof window !== "undefined" ? window.location.pathname : ""): boolean {
+  const path = pathname.split("?")[0].split("#")[0];
+  const clean = path.replace(/\/+$/, "") || "/";
+  return (
+    clean === "/map" ||
+    clean === "/login" ||
+    clean.startsWith("/public/") ||
+    clean.startsWith("/register/")
+  );
+}
+
+type AuthFailureHandler = () => void;
+let authFailureHandler: AuthFailureHandler | null = null;
+
+export function setOnAuthFailure(handler: AuthFailureHandler | null): void {
+  authFailureHandler = handler;
+}
+
+export function redirectToLogin(): void {
   tokens.clear();
-  window.location.href = "/login";
+  if (authFailureHandler) {
+    try {
+      authFailureHandler();
+    } catch {
+      // ignore
+    }
+  }
+  if (typeof window === "undefined" || isPublicPath()) {
+    return;
+  }
+  if (window.location.pathname !== "/login") {
+    window.location.href = "/login";
+  }
 }
 
 api.interceptors.response.use(
@@ -65,10 +104,20 @@ api.interceptors.response.use(
 
     if (error.response?.status === 401 && original && !original._retry && !isAuthEndpoint) {
       original._retry = true;
-      refreshing ??= refreshAccessToken().finally(() => {
-        refreshing = null;
-      });
-      const access = await refreshing;
+
+      // Если другой параллельный запрос уже успел обновить токен в localStorage,
+      // используем уже обновлённый access без повторного запроса refresh.
+      const currentHeader = original.headers?.Authorization || original.headers?.authorization;
+      const currentToken =
+        typeof currentHeader === "string"
+          ? currentHeader.replace(/^Bearer\s+/i, "")
+          : null;
+
+      let access = tokens.access;
+      if (!access || access === currentToken) {
+        access = await refreshAccessToken();
+      }
+
       if (access) {
         const headers = AxiosHeaders.from((original.headers ?? {}) as RawAxiosHeaders);
         headers.set("Authorization", `Bearer ${access}`);

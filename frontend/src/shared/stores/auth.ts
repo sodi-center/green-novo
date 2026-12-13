@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-import { tokens } from "../api/client";
+import { setOnAuthFailure, tokens } from "../api/client";
 import { queryClient } from "../api/queryClient";
 import { fetchMe, login as apiLogin, logout as apiLogout } from "../api/auth";
 import type { User } from "../api/types";
@@ -24,7 +24,7 @@ export const useAuthStore = create<AuthState>((set) => ({
   status: "loading",
 
   bootstrap: async () => {
-    if (!tokens.access) {
+    if (!tokens.access && !tokens.refresh) {
       set({ status: "guest" });
       return;
     }
@@ -47,3 +47,7 @@ export const useAuthStore = create<AuthState>((set) => ({
     set({ user: null, status: "guest" });
   },
 }));
+
+setOnAuthFailure(() => {
+  useAuthStore.setState({ user: null, status: "guest" });
+});
