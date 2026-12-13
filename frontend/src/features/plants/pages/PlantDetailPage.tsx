@@ -8,7 +8,7 @@ import { isAxiosError } from "axios";
 import { useState } from "react";
 import { useParams } from "react-router-dom";
 
-import type { PlantHistoryEntry } from "../../../shared/api/types";
+import type { PlantHistoryEntry, UserRef } from "../../../shared/api/types";
 import { useAuthStore } from "../../../shared/stores/auth";
 import { actOnPlant, fetchPlant, fetchPlantHistory, type PlantAction } from "../api";
 import { PhotoGallery } from "../PhotoGallery";
@@ -35,6 +35,10 @@ function historyValue(entry: PlantHistoryEntry, value: string): string {
     } catch { return value; }
   }
   return value;
+}
+
+function responsibleUserText(user: UserRef): string {
+  return user.name ? `${user.name} (${user.username})` : user.username;
 }
 
 export function PlantDetailPage() {
@@ -87,7 +91,7 @@ export function PlantDetailPage() {
   const fields: [string, string][] = data ? [
     ["Школа", data.school.name], ["Проект", data.project?.name ?? "Не указан"],
     ["Вид", data.species?.name ?? "Вид не подтверждён"], ["Латинское название", data.species?.latin_name || "Не указано"],
-    ["Фенофаза", data.phenophase?.name ?? "Не указана"], ["Ответственный", data.responsible_user?.name ?? (data.responsible_user ? "Назначен" : "Не назначен")],
+    ["Фенофаза", data.phenophase?.name ?? "Не указана"], ["Ответственный", data.responsible_user ? responsibleUserText(data.responsible_user) : "Не назначен"],
     ["Описание места", data.place_description], ["Координаты", `${data.latitude}, ${data.longitude}`],
     ["Дата посадки", formatDateOnly(data.planting_date)], ["Последний полив (из журнала)", formatDate(data.last_watering_at)],
     ["Последнее кронирование", formatDateOnly(data.last_pruning_at)], ["Последнее удобрение (из дневника)", formatDate(data.last_fertilizing_at)],
