@@ -216,11 +216,21 @@ def species_reverse_substring_match(needle, candidate, min_length=5):
 
 
 def species_substring_score(needle, candidate):
-    """Чем длиннее общая подстрока и ближе длины строк, тем правдоподобнее матч."""
+    """
+    Score подстрочного совпадения: сначала направление, затем длина совпадения.
+
+    Более доказуемое направление — когда входное название длиннее и содержит
+    справочное («Клён полевой краснолистный» содержит «Клён полевой»). Если же
+    входное название короче справочного («Сосна» внутри «Сосна чёрная»), любые
+    такие кандидаты имеют одинаковую доказуемость независимо от длины их полного
+    названия: близость длин здесь не является ботаническим доказательством, а
+    несколько равных кандидатов ниже отклоняются как неоднозначные.
+    """
     if not species_reverse_substring_match(needle, candidate):
         return None
-    shorter_len = min(len(needle), len(candidate))
-    return shorter_len, -abs(len(needle) - len(candidate))
+    if candidate in needle:
+        return (1, len(candidate))
+    return (0, len(needle))
 
 
 def find_species_by_normalized_key(normalized_key):

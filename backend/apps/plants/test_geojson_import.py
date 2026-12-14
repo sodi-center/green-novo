@@ -17,6 +17,7 @@ from django.urls import reverse
 from apps.accounts.models import School
 
 from .management.commands.import_school_geojson import (
+    find_species_by_normalized_key,
     normalize_species_key,
     species_reverse_substring_match,
     web_mercator_to_lonlat,
@@ -291,6 +292,28 @@ class ImportCommandTestCase(TestCase):
         plant = Plant.objects.get(name="Клён полевой краснолистный")
         self.assertEqual(plant.species, maple)
         self.assertFalse(Species.objects.filter(name="Клён полевой краснолистный").exists())
+
+    def test_unique_parenthetical_alias_reverse_match(self):
+        """Короткое народное название из скобок матчится, когда оно встречается у одного вида."""
+        cherry_plum = Species.objects.create(name="Слива растопыренная (алыча)")
+
+        self.assertEqual(
+            find_species_by_normalized_key(normalize_species_key("Алыча")),
+            cherry_plum,
+        )
+
+    def test_ambiguous_short_species_name_not_guessed(self):
+        """Родовое название не угадывается случайным образом между несколькими видами."""
+        crimean = Species.objects.create(name="Сосна крымская")
+        black = Species.objects.create(name="Сосна чёрная")
+        write_layer(self.folder, "Tree", [
+            feature(320, MERCATOR_X, MERCATOR_Y, kind="Сосна"),
+        ])
+        self.run_import()
+
+        plant = Plant.objects.get(name="Сосна")
+        self.assertNotIn(plant.species, [crimean, black])
+        self.assertEqual(plant.species.name, "Сосна")
 
     def test_dedup_species_update_same_coordinates_no_duplicate(self):
         """Уточнение вида при повторном обследовании обновляет карточку, а не дублирует её."""
