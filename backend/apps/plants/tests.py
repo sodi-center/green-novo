@@ -661,6 +661,62 @@ class PlantsApiTests(APITestCase):
         for field in ("place_description", "planting_date", "latitude", "longitude"):
             self.assertIn(field, response.data)
 
+    def test_planting_date_outside_allowed_range_rejected(self):
+        """Дата посадки ограничена диапазоном 1900 год — плюс один год от текущей."""
+        too_late = timezone.now() + timedelta(days=367)
+        for value in ("1800-01-01T00:00:00Z", too_late.isoformat()):
+            with self.subTest(planting_date=value):
+                response = self.client.post(
+                    reverse("plants-list"), self._plant_payload(planting_date=value),
+                    format="json", **self._auth(self.teacher),
+                )
+                self.assertEqual(response.status_code, http_status.HTTP_400_BAD_REQUEST)
+                self.assertIn("planting_date", response.data)
+
+        response = self.client.patch(
+            reverse("plants-detail", args=[self.plant1.pk]),
+            {"planting_date": "2999-01-01T00:00:00Z"}, format="json",
+            **self._auth(self.teacher),
+        )
+        self.assertEqual(response.status_code, http_status.HTTP_400_BAD_REQUEST)
+        self.assertIn("planting_date", response.data)
+
+    def test_planting_date_accepts_lower_boundary(self):
+        """Нижняя граница включительная: 01.01.1900 допустима."""
+        response = self.client.post(
+            reverse("plants-list"),
+            self._plant_payload(planting_date="1900-01-01T00:00:00Z"),
+            format="json", **self._auth(self.teacher),
+        )
+        self.assertEqual(response.status_code, http_status.HTTP_201_CREATED)
+
+    def test_place_description_longer_than_2000_rejected(self):
+        """place_description ограничено 2000 символами на уровне API."""
+        response = self.client.post(
+            reverse("plants-list"),
+            self._plant_payload(place_description="м" * 2001),
+            format="json", **self._auth(self.teacher),
+        )
+        self.assertEqual(response.status_code, http_status.HTTP_400_BAD_REQUEST)
+        self.assertIn("place_description", response.data)
+
+        response = self.client.patch(
+            reverse("plants-detail", args=[self.plant1.pk]),
+            {"place_description": "м" * 2001}, format="json",
+            **self._auth(self.teacher),
+        )
+        self.assertEqual(response.status_code, http_status.HTTP_400_BAD_REQUEST)
+        self.assertIn("place_description", response.data)
+
+    def test_place_description_accepts_2000_characters(self):
+        """Граничное значение place_description ровно 2000 символов допустимо."""
+        response = self.client.post(
+            reverse("plants-list"),
+            self._plant_payload(place_description="м" * 2000),
+            format="json", **self._auth(self.teacher),
+        )
+        self.assertEqual(response.status_code, http_status.HTTP_201_CREATED)
+
 
 class ReferenceApiTests(APITestCase):
     """Read-only справочники: виды, статусы состояния, фенофазы."""

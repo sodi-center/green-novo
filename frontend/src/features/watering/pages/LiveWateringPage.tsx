@@ -48,11 +48,27 @@ function LiveCalendar({ plants, schedules, onBack, onOpen }: { plants: Plant[]; 
   </div>;
 }
 
+function errorMessages(value: unknown): string[] {
+  if (typeof value === "string") return value.trim() ? [value.trim()] : [];
+  if (Array.isArray(value)) return value.flatMap(errorMessages);
+  if (value && typeof value === "object") return Object.values(value).flatMap(errorMessages);
+  return [];
+}
+
 function errorText(error: unknown) {
   if (isAxiosError(error)) {
-    const detail = error.response?.data?.detail;
-    if (typeof detail === "string") return detail;
-    if (Array.isArray(detail)) return detail.join(" ");
+    const data: unknown = error.response?.data;
+    if (data && typeof data === "object") {
+      const payload = data as Record<string, unknown>;
+      const detail = errorMessages(payload.detail).join(" ");
+      if (detail) return detail;
+      // DRF для ошибок валидации обычно отвечает {field: ["..."]} без detail.
+      const fields = Object.entries(payload)
+        .filter(([field]) => field !== "detail")
+        .flatMap(([, value]) => errorMessages(value));
+      if (fields.length) return fields.join(" ");
+    }
+    if (!error.response) return "Нет связи с сервером. Проверьте подключение.";
   }
   return "Не удалось выполнить действие. Попробуйте ещё раз.";
 }

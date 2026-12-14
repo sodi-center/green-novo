@@ -1,10 +1,12 @@
 import warnings
+from datetime import UTC, datetime
 from io import BytesIO
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
 from django.urls import reverse
+from django.utils import timezone
 from drf_spectacular.utils import extend_schema_field
 from PIL import Image, ImageOps, UnidentifiedImageError
 from rest_framework import serializers
@@ -16,6 +18,17 @@ from .models import HistoryEntry, Phenophase, Photo, Plant, Project, Request, Sp
 from .services import active_photos
 
 User = get_user_model()
+
+LONG_TEXT_MAX_LENGTH = 2000
+PLANTING_DATE_MIN = datetime(1900, 1, 1, tzinfo=UTC)
+
+
+def one_year_later(value: datetime) -> datetime:
+    """Календарный год без падения на 29 февраля високосной даты."""
+    try:
+        return value.replace(year=value.year + 1)
+    except ValueError:
+        return value.replace(year=value.year + 1, day=28)
 
 
 class SpeciesSerializer(serializers.ModelSerializer):
@@ -47,6 +60,7 @@ class SchoolPlantField(serializers.PrimaryKeyRelatedField):
 class RequestSerializer(serializers.ModelSerializer):
     plant = SchoolPlantField(queryset=Plant.objects.none(), required=False, allow_null=True)
     new_plant = SchoolPlantField(queryset=Plant.objects.none(), required=False, allow_null=True)
+    problem_description = serializers.CharField(max_length=LONG_TEXT_MAX_LENGTH)
     author_role = serializers.CharField(source="author.role", read_only=True)
     curator_role = serializers.CharField(source="curator.role", read_only=True, default=None)
 
@@ -237,6 +251,7 @@ class PlantSerializer(serializers.ModelSerializer):
     из журналов ухода (docs/plants/02-data-model.md).
     """
 
+    place_description = serializers.CharField(max_length=LONG_TEXT_MAX_LENGTH)
     school = serializers.SerializerMethodField()
     photos = serializers.SerializerMethodField()
     project = ProjectBriefSerializer(read_only=True)
@@ -317,6 +332,17 @@ class PlantSerializer(serializers.ModelSerializer):
             return None
         name = f"{user.last_name} {user.first_name}".strip()
         return {"user_id": user.pk, "username": user.username, "name": name or None}
+
+    def validate_planting_date(self, value):
+        if value < PLANTING_DATE_MIN:
+            raise serializers.ValidationError(
+                "Дата посадки не может быть раньше 01.01.1900."
+            )
+        if value > one_year_later(timezone.now()):
+            raise serializers.ValidationError(
+                "Дата посадки не может уходить в будущее больше чем на один год."
+            )
+        return value
 
     def validate(self, attrs):
         if "publication_status" in self.initial_data:

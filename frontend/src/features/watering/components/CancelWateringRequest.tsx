@@ -1,8 +1,9 @@
-import { IonAlert, IonButton, IonIcon, IonItem, IonLabel, IonList, IonRadio, IonRadioGroup, IonTextarea } from "@ionic/react";
+import { IonAlert, IonButton, IonIcon, IonItem, IonLabel, IonList, IonNote, IonRadio, IonRadioGroup, IonTextarea } from "@ionic/react";
 import { useMutation } from "@tanstack/react-query";
 import { chevronBackOutline } from "ionicons/icons";
 import { useState, type FormEvent } from "react";
 import { api } from "../../../shared/api/client";
+import { plantError } from "../../plants/api";
 
 type Props = {
   plantId: number;
@@ -35,6 +36,10 @@ export function CancelWateringRequest({ plantId, name, place, wateredAt, onBack 
     },
     onSuccess: () => setSent(true),
   });
+  const missingComment = reason === "Другое" && !comment.trim();
+  const submitHint = request.isPending ? "Заявка отправляется…"
+    : !reason ? "Выберите причину отмены, чтобы отправить заявку."
+      : missingComment ? "Для причины «Другое» заполните комментарий." : "";
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -72,10 +77,13 @@ export function CancelWateringRequest({ plantId, name, place, wateredAt, onBack 
         </label>
       </fieldset>
       <div className="watering-actions">
-        <IonButton type="submit" disabled={request.isPending || !reason || (reason === "Другое" && !comment.trim())}>Отправить заявку</IonButton>
+        <IonButton type="submit" disabled={request.isPending || !reason || missingComment}
+          aria-describedby={submitHint ? "cancel-submit-hint" : undefined}>Отправить заявку</IonButton>
         <IonButton type="button" fill="outline" disabled={request.isPending} onClick={onBack}>Закрыть</IonButton>
       </div>
+      {submitHint && <IonNote id="cancel-submit-hint" className="block" color="medium">{submitHint}</IonNote>}
     </form>}
-    <IonAlert isOpen={request.isError} header="Ошибка" message="Не удалось отправить заявку. Попробуйте ещё раз." buttons={["Закрыть"]} onDidDismiss={() => request.reset()} />
+    <IonAlert isOpen={request.isError} header="Ошибка" message={request.isError ? plantError(request.error) : ""}
+      buttons={["Закрыть"]} onDidDismiss={() => request.reset()} />
   </div>;
 }

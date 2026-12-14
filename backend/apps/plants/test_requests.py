@@ -356,6 +356,15 @@ class PlantRequestsApiTests(APITestCase):
         self._create(expected=404, plant=999999)
         self._create(type="correction", plant=self.plant.pk, proposed_species="")
 
+    def test_problem_description_longer_than_2000_rejected(self):
+        """Описание заявки ограничено 2000 символами на уровне API."""
+        self._auth(self.student)
+        response = self._create(expected=400, problem_description="о" * 2001)
+        self.assertIn("problem_description", response.data)
+
+        response = self._create(problem_description="о" * 2000)
+        self.assertEqual(len(response.data["problem_description"]), 2000)
+
     def test_watering_cancel_creation_requires_plant_and_returns_type(self):
         """Заявка отмены полива создаётся только с растением, без вида."""
         self._auth(self.student)
