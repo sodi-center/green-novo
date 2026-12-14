@@ -26,6 +26,7 @@ from .models import (
     Request,
     Species,
     Status,
+    canonical_species_key,
 )
 from .serializers import (
     HistoryEntrySerializer,
@@ -527,13 +528,14 @@ class RequestViewSet(
             HistoryEntry.objects.create(
                 object_type=HistoryEntry.ObjectType.PLANT, object_id=plant.pk,
                 field="request_status", old_value=Request.Status.PENDING, new_value=target,
-                user=self.request.user,
+                request=item, request_type=item.type, user=self.request.user,
             )
             if item.decision_reason:
                 HistoryEntry.objects.create(
                     object_type=HistoryEntry.ObjectType.PLANT, object_id=plant.pk,
                     field="request_decision_reason", old_value="",
-                    new_value=item.decision_reason, user=self.request.user,
+                    new_value=item.decision_reason,
+                    request=item, request_type=item.type, user=self.request.user,
                 )
 
     def pending_item(self):
@@ -577,6 +579,22 @@ class RequestViewSet(
             plant.status = replacement_status
             plant.save(update_fields=["status", "updated_at"])
             plant.archive()
+            if new_plant is not None:
+                replacement_links = (
+                    (plant, "replacement_new_plant", new_plant.pk),
+                    (new_plant, "replacement_for_plant", plant.pk),
+                )
+                for linked_plant, field, replacement_pk in replacement_links:
+                    HistoryEntry.objects.create(
+                        object_type=HistoryEntry.ObjectType.PLANT,
+                        object_id=linked_plant.pk,
+                        field=field,
+                        old_value="",
+                        new_value=str(replacement_pk),
+                        request=item,
+                        request_type=item.type,
+                        user=request.user,
+                    )
         elif item.type == Request.Type.WATERING_CANCEL:
             # Решение по отмене полива только фиксирует статус заявки. Сама
             # отмена записи полива — зона ответственности модуля watering.
@@ -604,13 +622,15 @@ class RequestViewSet(
                     ),
                 }
                 species, _ = Species.objects.select_for_update().get_or_create(
-                    name_key=name.casefold(), archived_at__isnull=True, defaults=defaults,
+                    name_key=canonical_species_key(name),
+                    archived_at__isnull=True,
+                    defaults=defaults,
                 )
             if plant is not None:
                 plant.species = species
                 plant.save(update_fields=["species", "updated_at"])
         if plant is not None:
-            record_plant_changes(plant, before, request.user)
+            record_plant_changes(plant, before, request.user, plant_request=item)
         self.finish_decision(
             item, Request.Status.APPROVED, plant,
             reason=serializer.validated_data.get("reason", ""),

@@ -2,7 +2,7 @@ from datetime import time
 
 from django.core.management.base import BaseCommand
 
-from apps.plants.models import Phenophase, Species, Status
+from apps.plants.models import Phenophase, Species, Status, canonical_species_key
 
 STATUSES = [
     {"name": "Здоровое", "color": "#4caf50", "order": 1},
@@ -220,7 +220,9 @@ class Command(BaseCommand):
             Phenophase.objects.update_or_create(name=data["name"], defaults=data)
         for data in SPECIES:
             Species.objects.update_or_create(
-                name_key=data["name"].strip().casefold(), archived_at__isnull=True, defaults=data,
+                name_key=canonical_species_key(data["name"]),
+                archived_at__isnull=True,
+                defaults=data,
             )
 
         self.stdout.write(

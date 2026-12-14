@@ -448,6 +448,8 @@ class PlantModerationApiTests(APITestCase):
             "field",
             "old_value",
             "new_value",
+            "request_id",
+            "request_type",
             "user_role",
             "created_at",
         }
@@ -475,6 +477,8 @@ class PlantModerationApiTests(APITestCase):
                     self.assertEqual(row["field"], entry.field)
                     self.assertEqual(row["old_value"], entry.old_value)
                     self.assertEqual(row["new_value"], entry.new_value)
+                    self.assertIsNone(row["request_id"])
+                    self.assertIsNone(row["request_type"])
                     self.assertEqual(row["user_role"], User.Role.TEACHER)
                     self.assertEqual(parse_datetime(row["created_at"]), entry.created_at)
 

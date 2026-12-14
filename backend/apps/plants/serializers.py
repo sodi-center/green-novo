@@ -431,11 +431,12 @@ class PlantRejectionSerializer(serializers.Serializer):
 
 class HistoryEntrySerializer(serializers.ModelSerializer):
     user_role = serializers.CharField(source="user.role", read_only=True)
+    request_id = serializers.IntegerField(read_only=True, allow_null=True)
 
     class Meta:
         model = HistoryEntry
         fields = [
             "id", "object_type", "object_id", "field", "old_value", "new_value",
-            "user_role", "created_at",
+            "request_id", "request_type", "user_role", "created_at",
         ]
         read_only_fields = fields
