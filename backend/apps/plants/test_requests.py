@@ -14,7 +14,7 @@ from django.test import override_settings
 from django.urls import resolve, reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
-from PIL import Image
+from PIL import Image, TiffImagePlugin
 from rest_framework.test import APITestCase
 
 from apps.accounts.models import (
@@ -424,7 +424,7 @@ class PlantRequestsApiTests(APITestCase):
     @override_settings(
         STORAGES={"default": {"BACKEND": "django.core.files.storage.InMemoryStorage"}},
     )
-    def test_multipart_photo_is_optional_and_validated(self):
+    def test_multipart_photo_is_optional_validated_and_reencoded(self):
         self._auth(self.student)
         buffer = BytesIO()
         Image.new("RGB", (2, 2)).save(buffer, format="PNG")
@@ -437,7 +437,47 @@ class PlantRequestsApiTests(APITestCase):
             if expected == 201:
                 request = Request.objects.get(pk=response.data["id"])
                 with request.photo_file.open("rb") as stored:
-                    self.assertEqual(stored.read(), content)
+                    stored_content = stored.read()
+                with Image.open(BytesIO(stored_content)) as stored_image:
+                    stored_image.load()
+                    self.assertEqual((stored_image.format, stored_image.size), ("PNG", (2, 2)))
+
+    @override_settings(
+        STORAGES={"default": {"BACKEND": "django.core.files.storage.InMemoryStorage"}},
+    )
+    def test_multipart_photo_exif_gps_is_removed_and_orientation_is_applied(self):
+        self._auth(self.student)
+        rational = TiffImagePlugin.IFDRational
+        image = Image.new("RGB", (120, 60), "green")
+        exif = Image.Exif()
+        exif[274] = 6
+        exif[34853] = {
+            0: bytes([2, 3, 0, 0]),
+            1: "N",
+            2: (rational(55), rational(45), rational(0)),
+            3: "E",
+            4: (rational(37), rational(36), rational(0)),
+        }
+        buffer = BytesIO()
+        image.save(buffer, format="JPEG", exif=exif)
+        with Image.open(BytesIO(buffer.getvalue())) as source:
+            self.assertTrue(source.getexif().get_ifd(34853))
+
+        photo = SimpleUploadedFile("request.jpg", buffer.getvalue(), content_type="image/jpeg")
+        response = self._post(self._url(), dict(
+            type="new_species", proposed_species="Photo species", problem_description="Why",
+            photo_file=photo,
+        ), 201, format="multipart")
+
+        request = Request.objects.get(pk=response.data["id"])
+        with request.photo_file.open("rb") as stored:
+            stored_content = stored.read()
+        with Image.open(BytesIO(stored_content)) as stored_image:
+            stored_image.load()
+            stored_exif = stored_image.getexif()
+            self.assertEqual(stored_image.size, (60, 120))
+            self.assertEqual(dict(stored_exif), {})
+            self.assertEqual(stored_exif.get_ifd(34853), {})
 
     def test_pending_replacement_uniqueness_includes_archived_requests(self):
         request = self._request(type="replacement")

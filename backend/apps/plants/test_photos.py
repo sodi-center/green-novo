@@ -177,6 +177,23 @@ class PlantPhotosApiTests(APITestCase):
                 response = self._upload(expected=(400,), **{field: value})
                 self.assertIn(field, response.data)
 
+    def test_taken_at_future_is_rejected_with_small_timezone_tolerance(self):
+        self._auth(self.student)
+        future = timezone.now() + timedelta(hours=2)
+        response = self._upload(expected=(400,), taken_at=future.isoformat())
+        self.assertIn("taken_at", response.data)
+        self.assertIn("Дата съёмки не может быть в будущем", str(response.data["taken_at"]))
+
+        for label, value in (
+            ("now", timezone.now()),
+            ("past", timezone.now() - timedelta(days=1)),
+            ("within_tolerance", timezone.now() + timedelta(minutes=30)),
+        ):
+            with self.subTest(taken_at=label):
+                response = self._upload(taken_at=value.isoformat())
+                photo = Photo.objects.get(pk=response.data["id"])
+                self.assertEqual(photo.taken_at, value)
+
     def test_malformed_truncated_and_disguised_gif_are_rejected(self):
         self._auth(self.student)
         for content in (b"not an image", self._image().read()[:40], self._image("GIF").read()):

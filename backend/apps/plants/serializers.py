@@ -1,19 +1,15 @@
-import warnings
-from datetime import UTC, datetime
-from io import BytesIO
-from uuid import uuid4
+from datetime import UTC, datetime, timedelta
 
 from django.contrib.auth import get_user_model
-from django.core.files.base import ContentFile
 from django.urls import reverse
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema_field
-from PIL import Image, ImageOps, UnidentifiedImageError
 from rest_framework import serializers
 from rest_framework.exceptions import NotFound, PermissionDenied
 
 from apps.accounts.models import ClassMembership
 
+from .image_utils import ImageUploadError, sanitize_image_upload
 from .models import HistoryEntry, Phenophase, Photo, Plant, Project, Request, Species, Status
 from .services import active_photos
 
@@ -29,6 +25,10 @@ def one_year_later(value: datetime) -> datetime:
         return value.replace(year=value.year + 1)
     except ValueError:
         return value.replace(year=value.year + 1, day=28)
+
+
+# Небольшой допуск на расхождение часов устройства и сервера.
+FUTURE_TAKEN_AT_TOLERANCE = timedelta(hours=1)
 
 
 class SpeciesSerializer(serializers.ModelSerializer):
@@ -78,6 +78,12 @@ class RequestSerializer(serializers.ModelSerializer):
         ]
         # Уникальность замены проверяется через clean() под блокировкой растения.
         validators = []
+
+    def validate_photo_file(self, value):
+        try:
+            return sanitize_image_upload(value).file
+        except ImageUploadError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
 
     def validate(self, attrs):
         kind = attrs["type"]
@@ -183,40 +189,17 @@ class PhotoUploadSerializer(serializers.ModelSerializer):
         fields = ["file", "taken_at", "has_children", "consent"]
 
     def validate_file(self, value):
-        if value.size > 10 * 1024 * 1024:
-            raise serializers.ValidationError("Размер фото не должен превышать 10 МБ.")
         try:
-            with warnings.catch_warnings():
-                warnings.simplefilter("error", Image.DecompressionBombWarning)
-                with Image.open(value) as source:
-                    image_format = source.format
-                    if image_format not in ("JPEG", "PNG", "WEBP"):
-                        raise serializers.ValidationError("Допустимы только JPEG, PNG и WebP.")
-                    source.verify()
-                value.seek(0)
-                with Image.open(value) as source:
-                    source.load()
-                    image = ImageOps.exif_transpose(source).convert(
-                        "RGB" if image_format == "JPEG" else "RGBA",
-                    )
-                    # Перекодирование удаляет EXIF и скрытые данные из загруженного файла.
-                    image.info.clear()
-                    original = BytesIO()
-                    image.save(original, format=image_format)
-                    image.thumbnail((400, 400), Image.Resampling.LANCZOS)
-                    preview = BytesIO()
-                    image.save(preview, format="PNG")
-        except (
-            UnidentifiedImageError, OSError, ValueError, SyntaxError,
-            Image.DecompressionBombError, Image.DecompressionBombWarning,
-        ) as exc:
-            raise serializers.ValidationError(
-                "Загрузите корректное изображение JPEG, PNG или WebP.",
-            ) from exc
-        name = uuid4().hex
-        extension = {"JPEG": "jpg", "PNG": "png", "WEBP": "webp"}[image_format]
-        self.thumbnail = ContentFile(preview.getvalue(), name=f"{name}.png")
-        return ContentFile(original.getvalue(), name=f"{name}.{extension}")
+            processed = sanitize_image_upload(value, with_thumbnail=True)
+        except ImageUploadError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
+        self.thumbnail = processed.thumbnail
+        return processed.file
+
+    def validate_taken_at(self, value):
+        if value > timezone.now() + FUTURE_TAKEN_AT_TOLERANCE:
+            raise serializers.ValidationError("Дата съёмки не может быть в будущем")
+        return value
 
     def validate(self, attrs):
         if attrs.get("has_children", False) and not attrs.get("consent", False):
