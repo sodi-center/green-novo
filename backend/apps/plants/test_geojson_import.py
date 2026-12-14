@@ -16,9 +16,13 @@ from django.urls import reverse
 
 from apps.accounts.models import School
 
-from .management.commands.import_school_geojson import web_mercator_to_lonlat
+from .management.commands.import_school_geojson import (
+    normalize_species_key,
+    species_reverse_substring_match,
+    web_mercator_to_lonlat,
+)
 from .models import Plant, PublicationStatus, Species, Status
-from .tests import make_reference
+from .tests import make_plant, make_reference
 
 # Контрольная точка реальной выгрузки гимназии №4 (EPSG:3857):
 # территория школы в Новороссийске.
@@ -58,7 +62,19 @@ class ImportCommandTestCase(TestCase):
     def setUpTestData(cls):
         # Статусы справочника (seed_plants_reference не вызываем — изолируем тесты).
         cls.healthy, cls.needs_care, cls.species, _ = make_reference()
-        Status.objects.create(name="Требуется замена", color="#e53935", order=3)
+        cls.replace = Status.objects.create(name="Требуется замена", color="#e53935", order=3)
+        cls.acacia = Species.objects.create(
+            name="Акация белая (робиния)",
+            latin_name="Robinia pseudoacacia",
+            watering_interval_days=14,
+            watering_norm_ml=12000,
+        )
+        cls.tulip = Species.objects.create(
+            name="Тюльпановое дерево",
+            latin_name="Liriodendron tulipifera",
+            watering_interval_days=7,
+            watering_norm_ml=18000,
+        )
 
     def setUp(self):
         self.folder = tempfile.mkdtemp(prefix="geojson-import-")
@@ -213,3 +229,259 @@ class ImportCommandTestCase(TestCase):
         self.assertEqual(plant.species.name, "Бирючина обыкновенная")
         self.assertIn("Виды в посадке: Бирючина обыкновенная; Роза собачья",
                       plant.place_description)
+
+    def test_dry_standing_wins_over_damages(self):
+        """Сухостой — терминальное состояние даже при заполненных повреждениях."""
+        write_layer(self.folder, "Tree", [
+            feature(301, MERCATOR_X, MERCATOR_Y, kind="Сосна чёрная",
+                    stateCategory="Сухостой",
+                    plantDamages="Инородные предметы в древесине; Кап"),
+        ])
+        self.run_import()
+
+        plant = Plant.objects.get(name="Сосна чёрная")
+        self.assertEqual(plant.status, self.replace)
+
+    def test_species_synonyms_match_reference_without_clones(self):
+        """Известные ботанические синонимы не создают виды-дубли без норм полива."""
+        write_layer(self.folder, "Tree", [
+            feature(302, MERCATOR_X, MERCATOR_Y, kind="Робиния ложноакациевая"),
+            feature(303, MERCATOR_X + 10, MERCATOR_Y, kind="Лириодендрон тюльпановый"),
+        ])
+        self.run_import()
+
+        robinia = Plant.objects.get(name="Робиния ложноакациевая")
+        tulip = Plant.objects.get(name="Лириодендрон тюльпановый")
+        self.assertEqual(robinia.species, self.acacia)
+        self.assertEqual(tulip.species, self.tulip)
+        self.assertEqual(robinia.species.watering_norm_ml, 12000)
+        self.assertEqual(tulip.species.watering_norm_ml, 18000)
+        self.assertFalse(Species.objects.filter(name="Робиния ложноакациевая").exists())
+        self.assertFalse(Species.objects.filter(name="Лириодендрон тюльпановый").exists())
+
+    def test_species_normalization_and_reverse_substring(self):
+        """Скобки/латиница/ё удаляются из ключа, подстрока работает в обе стороны."""
+        self.assertEqual(
+            normalize_species_key("Клён полевой (Acer campestre)"), "клен полевой"
+        )
+        self.assertEqual(
+            normalize_species_key("Спирея Вангутта Spiraea × vanhouttei"),
+            "спирея вангутта",
+        )
+        self.assertEqual(
+            normalize_species_key("Слива растопыренная (алыча)"),
+            "слива растопыренная алыча",
+        )
+        self.assertTrue(species_reverse_substring_match(
+            "клен полевой краснолистный", "клен полевой"
+        ))
+        self.assertTrue(species_reverse_substring_match(
+            "клен полевой", "клен полевой краснолистный"
+        ))
+        # Короткое родовое слово недостаточно доказуемо для автоматического матча.
+        self.assertFalse(species_reverse_substring_match("дуб", "дуб пушистый"))
+
+    def test_reverse_substring_species_match_in_import(self):
+        maple = Species.objects.create(name="Клён полевой", watering_norm_ml=10000)
+        write_layer(self.folder, "Tree", [
+            feature(304, MERCATOR_X, MERCATOR_Y, kind="Клён полевой краснолистный"),
+        ])
+        self.run_import()
+
+        plant = Plant.objects.get(name="Клён полевой краснолистный")
+        self.assertEqual(plant.species, maple)
+        self.assertFalse(Species.objects.filter(name="Клён полевой краснолистный").exists())
+
+    def test_dedup_species_update_same_coordinates_no_duplicate(self):
+        """Уточнение вида при повторном обследовании обновляет карточку, а не дублирует её."""
+        write_layer(self.folder, "Tree", [
+            feature(305, MERCATOR_X, MERCATOR_Y, kind=None),
+        ])
+        self.run_import()
+        self.assertEqual(Plant.objects.count(), 1)
+        self.assertEqual(Plant.objects.get().name, "Дерево №305")
+
+        write_layer(self.folder, "Tree", [
+            feature(305, MERCATOR_X, MERCATOR_Y, kind="Дуб пушистый"),
+        ])
+        self.run_import()
+
+        self.assertEqual(Plant.objects.count(), 1)
+        plant = Plant.objects.get()
+        self.assertEqual(plant.name, "Дуб пушистый")
+        self.assertEqual(plant.species, self.species)
+
+    def test_close_pair_same_species_not_overwritten(self):
+        """Два разных дерева одного вида в пределах метровой ячейки остаются двумя."""
+        write_layer(self.folder, "Tree", [
+            feature(306, MERCATOR_X, MERCATOR_Y, kind="Дуб пушистый"),
+            feature(307, MERCATOR_X + 0.1, MERCATOR_Y, kind="Дуб пушистый"),
+        ])
+        self.run_import()
+
+        plants = list(Plant.objects.order_by("id"))
+        self.assertEqual(len(plants), 2)
+        self.assertNotEqual(
+            (plants[0].latitude, plants[0].longitude),
+            (plants[1].latitude, plants[1].longitude),
+        )
+
+        self.run_import()
+        self.assertEqual(Plant.objects.count(), 2)
+
+    def test_dedup_matches_legacy_six_digit_coordinates(self):
+        """Старые карточки, сохранённые с точностью 6 знаков, не дублируются при переимпорте."""
+        school = School.objects.create(name="Гимназия №4")
+        lat, lon = web_mercator_to_lonlat(MERCATOR_X, MERCATOR_Y)
+        legacy = make_plant(
+            school,
+            self.healthy,
+            name="Дерево №305",
+            latitude=round(lat, 6),
+            longitude=round(lon, 6),
+            species=None,
+        )
+        write_layer(self.folder, "Tree", [
+            feature(305, MERCATOR_X, MERCATOR_Y, kind="Дуб пушистый"),
+        ])
+
+        self.run_import()
+
+        self.assertEqual(Plant.objects.count(), 1)
+        legacy.refresh_from_db()
+        self.assertEqual(legacy.name, "Дуб пушистый")
+        self.assertEqual(legacy.species, self.species)
+
+    def test_exact_duplicate_feature_in_one_export_not_duplicated(self):
+        """Дословный повтор строки внутри одной выгрузки обновляет ту же карточку."""
+        duplicated = feature(306, MERCATOR_X, MERCATOR_Y, kind="Дуб пушистый")
+        write_layer(self.folder, "Tree", [duplicated, dict(duplicated)])
+        self.run_import()
+
+        self.assertEqual(Plant.objects.count(), 1)
+
+    def test_species_extracted_from_comment_when_kind_empty(self):
+        write_layer(self.folder, "Bush", [
+            feature(308, MERCATOR_X, MERCATOR_Y, kind=None,
+                    comment="Вид:Спирея кантонская"),
+            feature(309, MERCATOR_X + 10, MERCATOR_Y, kind="",
+                    comment="Размарин лекарственный"),
+            feature(310, MERCATOR_X + 20, MERCATOR_Y, kind=None,
+                    comment="Пень"),
+            feature(312, MERCATOR_X + 30, MERCATOR_Y, kind=None,
+                    comment="ломонос на кроне"),
+        ])
+        self.run_import()
+
+        spiraea = Plant.objects.get(name="Спирея кантонская")
+        self.assertEqual(spiraea.species.name, "Спирея кантонская")
+        rosemary = Plant.objects.get(name="Размарин лекарственный")
+        self.assertEqual(rosemary.species.name, "Размарин лекарственный")
+        stump = Plant.objects.get(name="Кустарник №310")
+        self.assertIsNone(stump.species)
+        non_species_comment = Plant.objects.get(name="Кустарник №312")
+        self.assertIsNone(non_species_comment.species)
+
+    def test_stump_is_replacement_even_with_damages_or_no_state(self):
+        write_layer(self.folder, "Tree", [
+            feature(311, MERCATOR_X, MERCATOR_Y, kind=None,
+                    comment="Пень", plantDamages="Усыхание концевых побегов"),
+        ])
+        self.run_import()
+
+        stump = Plant.objects.get(name="Дерево №311")
+        self.assertEqual(stump.status, self.replace)
+
+
+class RepairSchoolGeojsonM6TestCase(TestCase):
+    """Контроль remediation-команды для баз, уже заполненных старым импортом M6."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.healthy, cls.needs_care, cls.oak, _ = make_reference()
+        cls.replace = Status.objects.create(name="Требуется замена", color="#e53935", order=3)
+        cls.acacia = Species.objects.create(
+            name="Акация белая (робиния)",
+            latin_name="Robinia pseudoacacia",
+            watering_interval_days=14,
+            watering_norm_ml=12000,
+        )
+        cls.tulip = Species.objects.create(
+            name="Тюльпановое дерево",
+            latin_name="Liriodendron tulipifera",
+            watering_interval_days=7,
+            watering_norm_ml=18000,
+        )
+
+    def setUp(self):
+        self.school = School.objects.create(name="Гимназия №4")
+
+    def make_imported(self, name, description, status_obj=None, **fields):
+        return make_plant(
+            self.school,
+            status_obj or self.needs_care,
+            name=name,
+            place_description=description,
+            **fields,
+        )
+
+    def test_repair_dry_run_does_not_write(self):
+        duplicate = Species.objects.create(name="Робиния ложноакациевая")
+        plant = self.make_imported(
+            "Робиния у входа",
+            "Дерево. Состояние при обследовании: Хорошее.",
+            species=duplicate,
+        )
+
+        call_command("repair_school_geojson_m6", verbosity=0)
+
+        plant.refresh_from_db()
+        duplicate.refresh_from_db()
+        self.assertEqual(plant.species, duplicate)
+        self.assertIsNone(duplicate.archived_at)
+
+    def test_repair_apply_merges_synonyms_statuses_and_comment_species(self):
+        duplicate = Species.objects.create(name="Робиния ложноакациевая")
+        robinia = self.make_imported(
+            "Робиния ложноакациевая",
+            "Дерево. Состояние при обследовании: Хорошее.",
+            species=duplicate,
+        )
+        dry = self.make_imported(
+            "Сосна чёрная",
+            "Дерево. Состояние при обследовании: Сухостой. "
+            "Повреждения: Инородные предметы в древесине.",
+            species=self.oak,
+        )
+        stump = self.make_imported(
+            "Дерево №132588",
+            "Дерево. Комментарий обследования: Пень.",
+            status_obj=self.healthy,
+        )
+        spiraea = self.make_imported(
+            "Кустарник №163641",
+            "Кустарник. Комментарий обследования: Вид:Спирея кантонская.",
+            species=None,
+        )
+        rosemary = self.make_imported(
+            "Кустарник №159358",
+            "Кустарник. Комментарий обследования: Размарин лекарственный.",
+            species=None,
+        )
+
+        call_command("repair_school_geojson_m6", apply=True, verbosity=0)
+
+        robinia.refresh_from_db()
+        duplicate.refresh_from_db()
+        dry.refresh_from_db()
+        stump.refresh_from_db()
+        spiraea.refresh_from_db()
+        rosemary.refresh_from_db()
+
+        self.assertEqual(robinia.species, self.acacia)
+        self.assertIsNotNone(duplicate.archived_at)
+        self.assertEqual(dry.status, self.replace)
+        self.assertEqual(stump.status, self.replace)
+        self.assertEqual(spiraea.species.name, "Спирея кантонская")
+        self.assertEqual(rosemary.species.name, "Размарин лекарственный")
+        self.assertIsNone(spiraea.species.watering_norm_ml)
