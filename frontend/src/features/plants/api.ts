@@ -72,6 +72,19 @@ export function fetchPlantHistory(id: number, includeArchived: boolean, page: nu
   }).then(({ data }) => data);
 }
 
+// История отдаётся от новых записей к старым, поэтому первая найденная
+// moderation_reason — причина последнего отклонения. После возврата в черновики
+// ученик правит карточку и запись уходит вниз, поэтому смотрим несколько страниц.
+export async function fetchLatestModerationReason(id: number, includeArchived: boolean, signal?: AbortSignal): Promise<string | null> {
+  for (let page = 1; page <= 5; page += 1) {
+    const data = await fetchPlantHistory(id, includeArchived, page, signal);
+    const entry = data.results.find((item) => item.field === "moderation_reason");
+    if (entry) return entry.new_value;
+    if (!data.next) return null;
+  }
+  return null;
+}
+
 export async function fetchReferences(signal?: AbortSignal) {
   const [species, statuses, phenophases] = await Promise.all([
     fetchAll<PlantSpecies>("/plants/species/", {}, signal),
