@@ -7,7 +7,8 @@ import { mapOutline } from "ionicons/icons";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useParams } from "react-router-dom";
 
-import type { Plant, PlantWrite } from "../../../shared/api/types";
+import { fetchResponsibleStudentOptions } from "../../../shared/api/auth";
+import type { Plant, PlantWrite, UserRef } from "../../../shared/api/types";
 import { SectionTitle } from "../../../shared/components/SectionTitle";
 import { useAuthStore } from "../../../shared/stores/auth";
 import { fetchPlant, fetchReferences, plantError, savePlant } from "../api";
@@ -16,13 +17,13 @@ import { formatDate, PlantError } from "../presentation";
 
 type References = Awaited<ReturnType<typeof fetchReferences>>;
 type FormValues = Omit<PlantWrite,
-  "status_id" | "latitude" | "longitude" | "soil_moisture_target_percent" | "last_pruning_at"
+  "status_id" | "latitude" | "longitude" | "soil_moisture_target_percent"
 > & {
+  responsible_user_id: number | null;
   status_id: number | null;
   latitude: string;
   longitude: string;
   soil_moisture_target_percent: string;
-  last_pruning_at: string;
 };
 
 function localDate(value: string | null): string {
@@ -53,15 +54,19 @@ function invalidClass(error: string | undefined): string | undefined {
   return error ? "ion-invalid ion-touched" : undefined;
 }
 
+function responsibleUserLabel(user: UserRef): string {
+  return user.name ? `${user.name} (${user.username})` : user.username;
+}
+
 function formValues(plant: Plant | undefined, references: References): FormValues {
   return {
     name: plant?.name ?? "",
+    responsible_user_id: plant?.responsible_user?.user_id ?? null,
     species_id: plant?.species?.id ?? null,
     status_id: plant?.status.id ?? references.statuses[0]?.id ?? null,
     phenophase_id: plant?.phenophase?.id ?? null,
     place_description: plant?.place_description ?? "",
     planting_date: localDate(plant?.planting_date ?? null),
-    last_pruning_at: localDate(plant?.last_pruning_at ?? null),
     latitude: plant ? String(plant.latitude) : "",
     longitude: plant ? String(plant.longitude) : "",
     soil_type: plant?.soil_type ?? "",
@@ -88,6 +93,33 @@ function PlantForm({ plant, references, unavailable, refreshSpecies, refreshing 
   const [pickerOpen, setPickerOpen] = useState(false);
   const [values, setValues] = useState(() => formValues(plant, references));
   const baseline = useRef(values);
+  const canEditResponsible = user?.role === "teacher" || user?.role === "admin";
+  const firstTeacherSchoolId = user?.role === "teacher"
+    ? user.profile.schools
+      .map((school) => Number(school.id))
+      .filter((schoolId) => Number.isSafeInteger(schoolId))
+      .sort((left, right) => left - right)[0]
+    : undefined;
+  // При создании backend выбирает первую действующую школу учителя по id.
+  // При редактировании школа уже известна из карточки.
+  const responsibleSchoolId = plant?.school.id ?? (
+    firstTeacherSchoolId === undefined ? undefined : String(firstTeacherSchoolId)
+  );
+  const responsibleStudents = useQuery({
+    networkMode: "always",
+    queryKey: ["auth", user?.id, "responsible-students", responsibleSchoolId ?? "all"],
+    queryFn: ({ signal }) => fetchResponsibleStudentOptions(responsibleSchoolId, signal),
+    enabled: canEditResponsible && responsibleSchoolId !== undefined,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: true,
+  });
+  const currentResponsible = plant?.responsible_user ?? null;
+  const fetchedResponsibleOptions = responsibleStudents.data ?? [];
+  const currentResponsibleMissing = currentResponsible !== null
+    && !fetchedResponsibleOptions.some((option) => option.user_id === currentResponsible.user_id);
+  const responsibleOptions = currentResponsible && currentResponsibleMissing
+    ? [...fetchedResponsibleOptions, currentResponsible]
+    : fetchedResponsibleOptions;
   useEffect(() => {
     if (dirtyFields.current.size === 0) {
       baseline.current = formValues(plant, references);
@@ -146,7 +178,6 @@ function PlantForm({ plant, references, unavailable, refreshSpecies, refreshing 
     const moisture = values.soil_moisture_target_percent.trim() === ""
       ? null : Number(values.soil_moisture_target_percent);
     const plantingDate = localDateToISO(values.planting_date);
-    const pruningDate = values.last_pruning_at ? localDateToISO(values.last_pruning_at) : null;
 
     if (!name || name.length > 200) addProblem("name", "Укажите название растения: от 1 до 200 символов.");
     if (!place) addProblem("place_description", "Укажите описание места посадки.");
@@ -161,7 +192,6 @@ function PlantForm({ plant, references, unavailable, refreshSpecies, refreshing 
     if (moisture !== null && (!Number.isInteger(moisture) || moisture < 0 || moisture > 100)) {
       addProblem("soil_moisture_target_percent", "Целевая влажность должна быть целым числом от 0 до 100 или оставаться пустой.");
     }
-    if (values.last_pruning_at && !pruningDate) addProblem("last_pruning_at", "Укажите корректную дату кронирования.");
     if (values.status_id === null || !references.statuses.some((item) => item.id === values.status_id)) {
       addProblem("status_id", "Выберите состояние растения из справочника.");
     }
@@ -184,12 +214,12 @@ function PlantForm({ plant, references, unavailable, refreshSpecies, refreshing 
       phenophase_id: values.phenophase_id,
       place_description: place,
       planting_date: plantingDate,
-      last_pruning_at: pruningDate,
       latitude,
       longitude,
       soil_type: soil,
       soil_moisture_target_percent: moisture,
       use_weather_forecast: values.use_weather_forecast,
+      ...(canEditResponsible ? { responsible_user_id: values.responsible_user_id } : {}),
     };
     mutation.mutate(plant
       ? Object.fromEntries(Object.entries(payload).filter(([field]) => dirtyFields.current.has(field as keyof FormValues)))
@@ -268,6 +298,43 @@ function PlantForm({ plant, references, unavailable, refreshSpecies, refreshing 
           <IonSelectOption key={phase.id} value={phase.id}>{phase.name}</IonSelectOption>
         ))}
       </IonSelect>
+      {canEditResponsible ? (
+        <>
+          <IonSelect label="Ответственный ученик" labelPlacement="stacked" fill="outline"
+            className={invalidClass(fieldErrors.responsible_user_id)} errorText={fieldErrors.responsible_user_id}
+            value={values.responsible_user_id ?? ""}
+            disabled={busy || responsibleStudents.isLoading || responsibleStudents.isError}
+            cancelText="Отмена" okText="Выбрать"
+            onIonChange={(event) => setValue(
+              "responsible_user_id", event.detail.value === "" ? null : Number(event.detail.value),
+            )}>
+            <IonSelectOption value="">Не назначен</IonSelectOption>
+            {responsibleOptions.map((option) => (
+              <IonSelectOption key={option.user_id} value={option.user_id}>
+                {responsibleUserLabel(option)}
+                {currentResponsibleMissing && option.user_id === currentResponsible?.user_id
+                  ? " (текущий, вне списка)" : ""}
+              </IonSelectOption>
+            ))}
+          </IonSelect>
+          {responsibleStudents.isLoading && (
+            <IonNote className="hint">Загрузка списка подотчётных учеников…</IonNote>
+          )}
+          {responsibleStudents.isError && (
+            <PlantError error={responsibleStudents.error}
+              retry={() => { void responsibleStudents.refetch(); }} />
+          )}
+          {!responsibleStudents.isLoading && !responsibleStudents.isError && responsibleOptions.length === 0 && (
+            <IonNote className="hint">В подотчётных классах пока нет активных учеников.</IonNote>
+          )}
+        </>
+      ) : plant ? (
+        <>
+          <IonInput label="Ответственный ученик" labelPlacement="stacked" fill="outline" readonly
+            value={plant.responsible_user ? responsibleUserLabel(plant.responsible_user) : "Не назначен"} />
+          <IonNote className="hint">Ответственного назначает учитель школы или администратор.</IonNote>
+        </>
+      ) : null}
       <IonInput label="Тип почвы" labelPlacement="stacked" fill="outline"
         className={invalidClass(fieldErrors.soil_type)} errorText={fieldErrors.soil_type}
         maxlength={100} value={values.soil_type} disabled={busy}
@@ -277,15 +344,14 @@ function PlantForm({ plant, references, unavailable, refreshSpecies, refreshing 
         type="number" inputmode="numeric" min={0} max={100} step="1"
         value={values.soil_moisture_target_percent} disabled={busy}
         onIonInput={(event) => setValue("soil_moisture_target_percent", event.detail.value ?? "")} />
-      <IonInput label="Дата последнего кронирования" labelPlacement="stacked" fill="outline"
-        className={invalidClass(fieldErrors.last_pruning_at)} errorText={fieldErrors.last_pruning_at}
-        type="date" value={values.last_pruning_at} disabled={busy}
-        onIonInput={(event) => setValue("last_pruning_at", event.detail.value ?? "")} />
       <IonCheckbox checked={values.use_weather_forecast} disabled={busy} labelPlacement="end"
         onIonChange={(event) => setValue("use_weather_forecast", event.detail.checked)}>
         Учитывать прогноз погоды
       </IonCheckbox>
       {plant && <>
+        <IonInput label="Дата последнего кронирования" labelPlacement="stacked" fill="outline"
+          readonly value={formatDate(plant.last_pruning_at)} />
+        <IonNote className="hint">Обновляется по записям ухода. В паспорте не редактируется.</IonNote>
         <IonInput label="Дата последнего полива" labelPlacement="stacked" fill="outline"
           readonly value={formatDate(plant.last_watering_at)} />
         <IonNote className="hint">Обновляется по журналу поливов. В паспорте не редактируется.</IonNote>

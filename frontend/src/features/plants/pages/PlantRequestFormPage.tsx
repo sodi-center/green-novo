@@ -11,6 +11,13 @@ import { useAuthStore } from "../../../shared/stores/auth";
 import { createPlantRequest, fetchPlant } from "../api";
 import { PlantError } from "../presentation";
 
+type RequestField = "species" | "description";
+type FieldErrors = Partial<Record<RequestField, string>>;
+
+function invalidClass(error: string | undefined): string | undefined {
+  return error ? "ion-invalid ion-touched" : undefined;
+}
+
 function RequestForm({ type, plantId }: { type: PlantRequestWrite["type"]; plantId?: number }) {
   const user = useAuthStore((state) => state.user);
   const router = useIonRouter();
@@ -18,9 +25,18 @@ function RequestForm({ type, plantId }: { type: PlantRequestWrite["type"]; plant
   const [species, setSpecies] = useState("");
   const [description, setDescription] = useState("");
   const [file, setFile] = useState<File>();
-  const [validation, setValidation] = useState("");
+  const [errors, setErrors] = useState<string[]>([]);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const fileInput = useRef<HTMLInputElement>(null);
   const submitting = useRef(false);
+  const clearFieldError = (field: RequestField) => {
+    setFieldErrors((current) => {
+      if (!current[field]) return current;
+      const next = { ...current };
+      delete next[field];
+      return next;
+    });
+  };
   const plant = useQuery({
     queryKey: ["plants", user?.id, "request-plant", plantId],
     queryFn: ({ signal }) => fetchPlant(plantId!, false, signal),
@@ -30,7 +46,7 @@ function RequestForm({ type, plantId }: { type: PlantRequestWrite["type"]; plant
   const mutation = useMutation({
     mutationFn: createPlantRequest, networkMode: "always", retry: false,
     onSuccess: () => {
-      setSpecies(""); setDescription(""); setFile(undefined); setValidation("");
+      setSpecies(""); setDescription(""); setFile(undefined); setErrors([]); setFieldErrors({});
       if (fileInput.current) fileInput.current.value = "";
       void queryClient.invalidateQueries({ queryKey: ["plant-requests", user?.id] });
       if (useAuthStore.getState().user?.id === user?.id) router.push("/plants/requests", "forward", "push");
@@ -41,10 +57,18 @@ function RequestForm({ type, plantId }: { type: PlantRequestWrite["type"]; plant
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (submitting.current || mutation.isPending || unavailable) return;
-    const message = !description.trim() ? "Опишите причину заявки." :
-      type === "new_species" && !species.trim() ? "Укажите предложенный вид." : "";
-    setValidation(message); mutation.reset();
-    if (message) return;
+    const problems: string[] = [];
+    const nextFieldErrors: FieldErrors = {};
+    const addProblem = (field: RequestField, message: string) => {
+      problems.push(message);
+      nextFieldErrors[field] = message;
+    };
+    if (type === "new_species" && !species.trim()) addProblem("species", "Укажите предложенный вид.");
+    if (!description.trim()) addProblem("description", "Опишите причину заявки.");
+    setErrors(problems);
+    setFieldErrors(nextFieldErrors);
+    mutation.reset();
+    if (problems.length) return;
     submitting.current = true;
     mutation.mutate({ type, ...(plantId !== undefined ? { plant: plantId } : {}),
       ...(type === "new_species" ? { proposed_species: species.trim() } : {}),
@@ -56,17 +80,27 @@ function RequestForm({ type, plantId }: { type: PlantRequestWrite["type"]; plant
     {plant.data && !plant.isError && <p>Растение: {plant.data.name} · №{plant.data.id}</p>}
     <form onSubmit={submit} noValidate className="space-y-3">
       {type === "new_species" && <IonInput label="Предложенный вид *" labelPlacement="stacked" fill="outline"
+        className={invalidClass(fieldErrors.species)} errorText={fieldErrors.species}
         maxlength={200} required value={species} disabled={mutation.isPending}
-        onIonInput={(event) => setSpecies(event.detail.value ?? "")} />}
+        onIonInput={(event) => { setSpecies(event.detail.value ?? ""); clearFieldError("species"); }} />}
       <IonTextarea label="Описание *" labelPlacement="stacked" fill="outline" autoGrow required
-        value={description} disabled={mutation.isPending} onIonInput={(event) => setDescription(event.detail.value ?? "")} />
+        className={invalidClass(fieldErrors.description)} errorText={fieldErrors.description}
+        value={description} disabled={mutation.isPending}
+        onIonInput={(event) => { setDescription(event.detail.value ?? ""); clearFieldError("description"); }} />
       <label className="block">Фото растения (необязательно)
         <input className="block w-full" ref={fileInput} type="file" accept="image/*" disabled={mutation.isPending}
           onChange={(event) => setFile(event.target.files?.[0])} />
       </label>
       <IonNote className="block">Прикладывайте только фото растения без людей. Фотография не публикуется в галерее.</IonNote>
       {type === "replacement" && <IonNote className="block">После одобрения растение будет архивировано. Новое растение автоматически не создаётся.</IonNote>}
-      {validation && <div role="alert"><IonNote color="danger">{validation}</IonNote></div>}
+      {errors.length > 0 && (
+        <div role="alert">
+          <IonNote color="danger">
+            <strong>Проверьте заполнение заявки:</strong>
+            <ul>{errors.map((error) => <li key={error}>{error}</li>)}</ul>
+          </IonNote>
+        </div>
+      )}
       {mutation.isError && <PlantError error={mutation.error} />}
       <IonButton type="submit" expand="block" disabled={mutation.isPending || unavailable}>
         {mutation.isPending ? "Отправка…" : "Отправить заявку"}

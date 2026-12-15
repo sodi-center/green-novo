@@ -45,6 +45,17 @@ def approve(user, moderator):
     user.refresh_from_db()
 
 
+def make_student(code, school_class=None, **fields):
+    """Ученик с профилем и (опционально) действующей привязкой к классу."""
+    user = User.objects.create_user(
+        username=code, password=PASSWORD, role=User.Role.STUDENT, **fields
+    )
+    profile = StudentProfile.objects.create(user=user)
+    if school_class is not None:
+        ClassMembership.objects.create(student=profile, school_class=school_class)
+    return user
+
+
 class CreateDemoDataTests(TestCase):
     def test_creates_accounts_and_is_idempotent(self):
         """Seed создаёт демо-аккаунты (включая заявку T0002) и не падает на повторе."""
@@ -1158,6 +1169,122 @@ class StudentRegistrationApiTests(APITestCase):
             reverse("student_registration_class", args=["00000000-0000-0000-0000-000000000000"])
         )
         self.assertEqual(unknown.status_code, status.HTTP_404_NOT_FOUND)
+
+
+class ResponsibleStudentOptionsApiTests(APITestCase):
+    """Список учеников для выбора ответственного за растение."""
+
+    def setUp(self):
+        self.admin = make_admin()
+        self.school1 = School.objects.create(name="Школа №1")
+        self.school2 = School.objects.create(name="Школа №2")
+        self.teacher = make_teacher("T0001", school=self.school1)
+        approve(self.teacher, self.admin)
+        self.other_teacher = make_teacher("T0002", school=self.school1)
+        approve(self.other_teacher, self.admin)
+        self.outsider = make_teacher("T0003", school=self.school2)
+        approve(self.outsider, self.admin)
+        self.class_7a = SchoolClass.objects.create(
+            school=self.school1, name="7А", teacher=self.teacher
+        )
+        self.class_7b = SchoolClass.objects.create(
+            school=self.school1, name="7Б", teacher=self.other_teacher
+        )
+        self.class_5a = SchoolClass.objects.create(
+            school=self.school2, name="5А", teacher=self.outsider
+        )
+        self.student_7a = make_student(
+            "S0001", school_class=self.class_7a, first_name="Иван", last_name="Иванов"
+        )
+        self.student_7b = make_student("S0002", school_class=self.class_7b)
+        self.student_5a = make_student("S0003", school_class=self.class_5a)
+
+    def _auth(self, user, password=PASSWORD):
+        response = self.client.post(
+            reverse("token_obtain_pair"), {"username": user.username, "password": password},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return {"HTTP_AUTHORIZATION": f"Bearer {response.data['access']}"}
+
+    def test_teacher_sees_students_of_own_classes_only(self):
+        """Обычный учитель получает учеников только своих классов."""
+        response = self.client.get(
+            reverse("responsible_student_options"), **self._auth(self.teacher)
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            response.data,
+            [{"user_id": self.student_7a.pk, "username": "S0001", "name": "Иванов Иван"}],
+        )
+
+    def test_school_responsible_teacher_sees_all_students_of_school(self):
+        """Ответственный учитель школы получает учеников всех её классов."""
+        School.objects.filter(pk=self.school1.pk).update(
+            responsible_teacher=self.teacher.teacher_profile
+        )
+        response = self.client.get(
+            reverse("responsible_student_options"), **self._auth(self.teacher)
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [item["username"] for item in response.data], ["S0001", "S0002"]
+        )
+
+    def test_school_id_filters_without_expanding_scope(self):
+        """`school_id` сужает выдачу администратора и не открывает учителю чужую школу."""
+        response = self.client.get(
+            reverse("responsible_student_options"), {"school_id": str(self.school1.pk)},
+            **self._auth(self.admin),
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            {item["username"] for item in response.data}, {"S0001", "S0002"}
+        )
+
+        response = self.client.get(
+            reverse("responsible_student_options"), {"school_id": str(self.school2.pk)},
+            **self._auth(self.teacher),
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, [])
+
+        response = self.client.get(
+            reverse("responsible_student_options"), {"school_id": "abc"},
+            **self._auth(self.admin),
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("school_id", response.data)
+
+    def test_student_sees_only_self(self):
+        """Ученик не получает чужие коды: в выдаче максимум он сам."""
+        response = self.client.get(
+            reverse("responsible_student_options"), **self._auth(self.student_7a)
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual([item["username"] for item in response.data], ["S0001"])
+
+    def test_archived_memberships_and_users_are_excluded(self):
+        """Архивные привязки, классы и учётные записи не попадают в селектор."""
+        membership = self.student_7a.student_profile.class_memberships.get()
+        membership.archive()
+        response = self.client.get(
+            reverse("responsible_student_options"), **self._auth(self.teacher)
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, [])
+
+        membership.restore()
+        self.student_7a.archive()
+        response = self.client.get(
+            reverse("responsible_student_options"), **self._auth(self.teacher)
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, [])
+
+    def test_requires_authentication(self):
+        response = self.client.get(reverse("responsible_student_options"))
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
 
 
 class AuthApiTests(APITestCase):

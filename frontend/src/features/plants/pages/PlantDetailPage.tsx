@@ -1,18 +1,19 @@
 import {
-  IonBackButton, IonBadge, IonButton, IonButtons, IonContent, IonHeader, IonInput,
+  IonBackButton, IonBadge, IonButton, IonButtons, IonContent, IonHeader, IonIcon, IonInput,
   IonItem, IonLabel, IonList, IonListHeader, IonNote, IonPage, IonSpinner, IonTextarea,
   IonTitle, IonToolbar, useIonAlert, useIonToast, useIonViewWillEnter,
 } from "@ionic/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { isAxiosError } from "axios";
+import { warningOutline } from "ionicons/icons";
 import { useState } from "react";
 import { useParams } from "react-router-dom";
 
-import type { PlantHistoryEntry } from "../../../shared/api/types";
+import type { PlantHistoryEntry, UserRef } from "../../../shared/api/types";
 import { useAuthStore } from "../../../shared/stores/auth";
-import { actOnPlant, fetchPlant, fetchPlantHistory, type PlantAction } from "../api";
+import { actOnPlant, fetchLatestModerationReason, fetchPlant, fetchPlantHistory, type PlantAction } from "../api";
 import { PhotoGallery } from "../PhotoGallery";
-import { formatDate, formatDateOnly, PlantError, publicationLabels, roleLabels, StatusBadge } from "../presentation";
+import { formatDate, formatDateOnly, moderationReasonText, PlantError, publicationLabels, roleLabels, StatusBadge } from "../presentation";
 import { ReplacementRequestAction } from "../ReplacementRequestAction";
 
 const historyLabels: Record<string, string> = {
@@ -27,14 +28,12 @@ function historyValue(entry: PlantHistoryEntry, value: string): string {
   if (entry.field === "publication_status") return publicationLabels[value as keyof typeof publicationLabels] ?? value;
   if (entry.field === "archived_at") return formatDate(value);
   if (entry.field === "request_status") return ({ pending: "На рассмотрении", approved: "Одобрено", rejected: "Отклонено" })[value] ?? value;
-  if (entry.field === "moderation_reason") {
-    try {
-      const reason: unknown = JSON.parse(value);
-      if (reason && typeof reason === "object" && "reason" in reason && "comment" in reason
-        && typeof reason.reason === "string" && typeof reason.comment === "string") return `${reason.reason} — ${reason.comment}`;
-    } catch { return value; }
-  }
+  if (entry.field === "moderation_reason") return moderationReasonText(value);
   return value;
+}
+
+function responsibleUserText(user: UserRef): string {
+  return user.name ? `${user.name} (${user.username})` : user.username;
 }
 
 export function PlantDetailPage() {
@@ -59,12 +58,19 @@ export function PlantDetailPage() {
     queryFn: ({ signal }) => fetchPlantHistory(Number(id), staff, historyPage, signal),
     enabled: !!plant.data && !plant.isError && plant.data.publication_status === "published",
   });
+  const rejection = useQuery({
+    networkMode: "always",
+    queryKey: ["plants", user?.id, "rejection", Number(id), staff],
+    queryFn: ({ signal }) => fetchLatestModerationReason(Number(id), staff, signal),
+    enabled: !!plant.data && !plant.isError && plant.data.publication_status === "draft",
+  });
   useIonViewWillEnter(() => {
     if (user) {
       void plant.refetch();
       if (plant.data && !plant.isError && plant.data.publication_status === "published") void history.refetch();
+      if (plant.data && !plant.isError && plant.data.publication_status === "draft") void rejection.refetch();
     }
-  }, [user, plant.refetch, plant.data, plant.isError, history.refetch]);
+  }, [user, plant.refetch, plant.data, plant.isError, history.refetch, rejection.refetch]);
   const mutation = useMutation({
     networkMode: "always",
     mutationFn: (action: PlantAction) => actOnPlant(Number(id), action, action === "reject" ? { reason: reason.trim(), comment: comment.trim() } : undefined),
@@ -87,7 +93,7 @@ export function PlantDetailPage() {
   const fields: [string, string][] = data ? [
     ["Школа", data.school.name], ["Проект", data.project?.name ?? "Не указан"],
     ["Вид", data.species?.name ?? "Вид не подтверждён"], ["Латинское название", data.species?.latin_name || "Не указано"],
-    ["Фенофаза", data.phenophase?.name ?? "Не указана"], ["Ответственный", data.responsible_user?.name ?? (data.responsible_user ? "Назначен" : "Не назначен")],
+    ["Фенофаза", data.phenophase?.name ?? "Не указана"], ["Ответственный", data.responsible_user ? responsibleUserText(data.responsible_user) : "Не назначен"],
     ["Описание места", data.place_description], ["Координаты", `${data.latitude}, ${data.longitude}`],
     ["Дата посадки", formatDateOnly(data.planting_date)], ["Последний полив (из журнала)", formatDate(data.last_watering_at)],
     ["Последнее кронирование", formatDateOnly(data.last_pruning_at)], ["Последнее удобрение (из дневника)", formatDate(data.last_fertilizing_at)],
@@ -111,11 +117,16 @@ export function PlantDetailPage() {
             <h1>{data.name}</h1><IonNote>Карточка №{data.id}</IonNote>
             <p><StatusBadge status={data.status} /> <IonBadge color="medium">{publicationLabels[data.publication_status]}</IonBadge>{data.archived_at && <> <IonBadge color="medium">В архиве</IonBadge></>}</p>
           </div>
+          {data.publication_status === "draft" && rejection.data && <IonItem color="warning" lines="none" className="rounded mb-2">
+            <IonIcon slot="start" icon={warningOutline} />
+            <IonLabel className="ion-text-wrap" style={{ whiteSpace: "pre-wrap" }}>Возвращено на доработку: {moderationReasonText(rejection.data)}</IonLabel>
+          </IonItem>}
+          {data.publication_status === "draft" && rejection.isError && <PlantError error={rejection.error} retry={() => void rejection.refetch()} />}
           <IonList inset>{fields.map(([label, value]) => <IonItem key={label}><IonLabel className="ion-text-wrap"><p>{label}</p><h2>{value}</h2></IonLabel></IonItem>)}</IonList>
           <PhotoGallery key={`${user?.id}:${data.id}`} plant={data} />
           <div className="flex flex-col gap-2 py-2">
             {!data.archived_at && moderationComplete && <ReplacementRequestAction key={`${user?.id}:${data.id}`} plantId={data.id} />}
-            {!data.archived_at && (staff || data.publication_status !== "published") && <IonButton fill="outline" routerLink={`/plants/${data.id}/edit`} disabled={mutation.isPending}>Редактировать</IonButton>}
+            {!data.archived_at && (staff || data.publication_status === "draft") && <IonButton fill="outline" routerLink={`/plants/${data.id}/edit`} disabled={mutation.isPending}>Редактировать</IonButton>}
             {!data.archived_at && data.publication_status === "draft" && <IonButton expand="block" disabled={mutation.isPending} onClick={() => mutation.mutate("submit")}>Отправить на модерацию</IonButton>}
             {!data.archived_at && staff && data.publication_status === "pending" && <>
               <IonButton expand="block" disabled={mutation.isPending} onClick={() => mutation.mutate("publish")}>Одобрить публикацию</IonButton>

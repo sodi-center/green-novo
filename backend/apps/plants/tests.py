@@ -144,6 +144,22 @@ class PlantModelTests(TestCase):
         self.school = School.objects.create(name="Школа №1")
         self.healthy, _, self.species, self.phenophase = make_reference()
 
+    def test_species_key_canonicalizes_yo_register_and_whitespace(self):
+        """clean/save хранят один канонический ключ без изменения display-name."""
+        species = Species(name="БЕРЁЗА \t  повислая")
+        species.clean()
+        self.assertEqual(species.name_key, "береза повислая")
+
+        species.save()
+        species.refresh_from_db()
+        self.assertEqual(species.name, "БЕРЁЗА \t  повислая")
+        self.assertEqual(species.name_key, "береза повислая")
+
+        species.name = "Клён   остролистный"
+        species.save(update_fields=["name"])
+        species.refresh_from_db()
+        self.assertEqual(species.name_key, "клен остролистный")
+
     def test_photo_requires_plant_or_project(self):
         """Фото без привязки к растению/проекту не валидно (clean)."""
         user = User.objects.create_user(username="T0009", password=PASSWORD)
@@ -431,13 +447,15 @@ class PlantsApiTests(APITestCase):
         self.assertEqual(response.data["species"]["name"], "Дуб пушистый")
 
     def test_update_own_plant(self):
-        """Своя карточка редактируется; проекции полива/удобрения — read-only."""
+        """Своя карточка редактируется; системные проекции ухода — read-only."""
         response = self.client.patch(
             reverse("plants-detail", args=[self.plant1.pk]),
             {
                 "name": "Дуб у спортзала (обновлён)",
                 "status_id": self.needs_care.pk,
                 "last_watering_at": "2026-12-07T10:00:00Z",
+                "last_pruning_at": "2026-12-08T10:00:00Z",
+                "last_fertilizing_at": "2026-12-09T10:00:00Z",
                 "school": self.school2.pk,
             },
             format="json",
@@ -447,8 +465,10 @@ class PlantsApiTests(APITestCase):
         self.plant1.refresh_from_db()
         self.assertEqual(self.plant1.name, "Дуб у спортзала (обновлён)")
         self.assertEqual(self.plant1.status, self.needs_care)
-        # Проекция полива и школа вручную не редактируются
+        # Проекции ухода и школа вручную не редактируются
         self.assertIsNone(self.plant1.last_watering_at)
+        self.assertIsNone(self.plant1.last_pruning_at)
+        self.assertIsNone(self.plant1.last_fertilizing_at)
         self.assertEqual(self.plant1.school, self.school1)
 
     def test_update_other_school_plant_not_found(self):
@@ -517,6 +537,136 @@ class PlantsApiTests(APITestCase):
         plant = Plant.objects.get(pk=plant_id)
         self.assertIsNone(plant.responsible_user)
 
+    def test_responsible_user_must_be_student_of_same_school(self):
+        """Нельзя назначить ученика другой школы или пользователя не со ролью student."""
+        other_class = SchoolClass.objects.create(school=self.school2, name="5А")
+        other_student = make_student("S0002", school_class=other_class)
+
+        response = self.client.post(
+            reverse("plants-list"),
+            self._plant_payload(responsible_user_id=other_student.pk),
+            format="json",
+            **self._auth(self.teacher),
+        )
+        self.assertEqual(response.status_code, http_status.HTTP_400_BAD_REQUEST)
+        self.assertIn("responsible_user_id", response.data)
+
+        response = self.client.post(
+            reverse("plants-list"),
+            self._plant_payload(responsible_user_id=self.teacher.pk),
+            format="json",
+            **self._auth(self.teacher),
+        )
+        self.assertEqual(response.status_code, http_status.HTTP_400_BAD_REQUEST)
+        self.assertIn("responsible_user_id", response.data)
+        self.assertEqual(Plant.objects.count(), 2)  # созданы только plant1/plant2 из setUp
+
+    def test_responsible_user_requires_active_membership(self):
+        """Архивная привязка ученика к классу не даёт нового назначения."""
+        membership = self.student.student_profile.class_memberships.get()
+        membership.archive()
+        response = self.client.post(
+            reverse("plants-list"),
+            self._plant_payload(responsible_user_id=self.student.pk),
+            format="json",
+            **self._auth(self.teacher),
+        )
+        self.assertEqual(response.status_code, http_status.HTTP_400_BAD_REQUEST)
+        self.assertIn("responsible_user_id", response.data)
+
+        membership.restore()
+        response = self.client.post(
+            reverse("plants-list"),
+            self._plant_payload(responsible_user_id=self.student.pk),
+            format="json",
+            **self._auth(self.teacher),
+        )
+        self.assertEqual(response.status_code, http_status.HTTP_201_CREATED)
+
+    def test_admin_can_change_responsible_user(self):
+        """Администратор, как и учитель школы, может назначить ответственного ученика."""
+        response = self.client.patch(
+            reverse("plants-detail", args=[self.plant1.pk]),
+            {"responsible_user_id": self.student.pk},
+            format="json",
+            **self._auth(self.admin),
+        )
+        self.assertEqual(response.status_code, http_status.HTTP_200_OK)
+        self.plant1.refresh_from_db()
+        self.assertEqual(self.plant1.responsible_user, self.student)
+
+    def test_student_cannot_assign_or_change_responsible_user(self):
+        """Ученик не переназначает ответственного ни при создании, ни при правке."""
+        response = self.client.post(
+            reverse("plants-list"),
+            self._plant_payload(responsible_user_id=self.student.pk),
+            format="json",
+            **self._auth(self.student),
+        )
+        self.assertEqual(response.status_code, http_status.HTTP_403_FORBIDDEN)
+        self.assertEqual(Plant.objects.count(), 2)
+
+        response = self.client.patch(
+            reverse("plants-detail", args=[self.plant1.pk]),
+            {"responsible_user_id": self.student.pk},
+            format="json",
+            **self._auth(self.student),
+        )
+        self.assertEqual(response.status_code, http_status.HTTP_403_FORBIDDEN)
+        self.plant1.refresh_from_db()
+        self.assertIsNone(self.plant1.responsible_user)
+
+        self.plant1.responsible_user = self.student
+        self.plant1.save(update_fields=["responsible_user"])
+        response = self.client.patch(
+            reverse("plants-detail", args=[self.plant1.pk]),
+            {"responsible_user_id": None},
+            format="json",
+            **self._auth(self.student),
+        )
+        self.assertEqual(response.status_code, http_status.HTTP_403_FORBIDDEN)
+        self.plant1.refresh_from_db()
+        self.assertEqual(self.plant1.responsible_user, self.student)
+
+    def test_unchanged_responsible_user_does_not_block_other_edits(self):
+        """Прежний ответственный после отвязки от класса не мешает правке карточки."""
+        self.plant1.responsible_user = self.student
+        self.plant1.save(update_fields=["responsible_user"])
+        membership = self.student.student_profile.class_memberships.get()
+        membership.archive()
+
+        response = self.client.patch(
+            reverse("plants-detail", args=[self.plant1.pk]),
+            {
+                "name": "Дуб у спортзала (без смены ответственного)",
+                "responsible_user_id": self.student.pk,
+            },
+            format="json",
+            **self._auth(self.teacher),
+        )
+        self.assertEqual(response.status_code, http_status.HTTP_200_OK)
+        self.plant1.refresh_from_db()
+        self.assertEqual(self.plant1.responsible_user, self.student)
+
+        response = self.client.patch(
+            reverse("plants-detail", args=[self.plant1.pk]),
+            {"responsible_user_id": None},
+            format="json",
+            **self._auth(self.teacher),
+        )
+        self.assertEqual(response.status_code, http_status.HTTP_200_OK)
+        self.plant1.refresh_from_db()
+        self.assertIsNone(self.plant1.responsible_user)
+
+        response = self.client.patch(
+            reverse("plants-detail", args=[self.plant1.pk]),
+            {"responsible_user_id": self.student.pk},
+            format="json",
+            **self._auth(self.teacher),
+        )
+        self.assertEqual(response.status_code, http_status.HTTP_400_BAD_REQUEST)
+        self.assertIn("responsible_user_id", response.data)
+
     def test_create_validation_errors(self):
         """Обязательные поля карточки: название, место, дата посадки, геометка."""
         response = self.client.post(
@@ -526,6 +676,62 @@ class PlantsApiTests(APITestCase):
         self.assertEqual(response.status_code, http_status.HTTP_400_BAD_REQUEST)
         for field in ("place_description", "planting_date", "latitude", "longitude"):
             self.assertIn(field, response.data)
+
+    def test_planting_date_outside_allowed_range_rejected(self):
+        """Дата посадки ограничена диапазоном 1900 год — плюс один год от текущей."""
+        too_late = timezone.now() + timedelta(days=367)
+        for value in ("1800-01-01T00:00:00Z", too_late.isoformat()):
+            with self.subTest(planting_date=value):
+                response = self.client.post(
+                    reverse("plants-list"), self._plant_payload(planting_date=value),
+                    format="json", **self._auth(self.teacher),
+                )
+                self.assertEqual(response.status_code, http_status.HTTP_400_BAD_REQUEST)
+                self.assertIn("planting_date", response.data)
+
+        response = self.client.patch(
+            reverse("plants-detail", args=[self.plant1.pk]),
+            {"planting_date": "2999-01-01T00:00:00Z"}, format="json",
+            **self._auth(self.teacher),
+        )
+        self.assertEqual(response.status_code, http_status.HTTP_400_BAD_REQUEST)
+        self.assertIn("planting_date", response.data)
+
+    def test_planting_date_accepts_lower_boundary(self):
+        """Нижняя граница включительная: 01.01.1900 допустима."""
+        response = self.client.post(
+            reverse("plants-list"),
+            self._plant_payload(planting_date="1900-01-01T00:00:00Z"),
+            format="json", **self._auth(self.teacher),
+        )
+        self.assertEqual(response.status_code, http_status.HTTP_201_CREATED)
+
+    def test_place_description_longer_than_2000_rejected(self):
+        """place_description ограничено 2000 символами на уровне API."""
+        response = self.client.post(
+            reverse("plants-list"),
+            self._plant_payload(place_description="м" * 2001),
+            format="json", **self._auth(self.teacher),
+        )
+        self.assertEqual(response.status_code, http_status.HTTP_400_BAD_REQUEST)
+        self.assertIn("place_description", response.data)
+
+        response = self.client.patch(
+            reverse("plants-detail", args=[self.plant1.pk]),
+            {"place_description": "м" * 2001}, format="json",
+            **self._auth(self.teacher),
+        )
+        self.assertEqual(response.status_code, http_status.HTTP_400_BAD_REQUEST)
+        self.assertIn("place_description", response.data)
+
+    def test_place_description_accepts_2000_characters(self):
+        """Граничное значение place_description ровно 2000 символов допустимо."""
+        response = self.client.post(
+            reverse("plants-list"),
+            self._plant_payload(place_description="м" * 2000),
+            format="json", **self._auth(self.teacher),
+        )
+        self.assertEqual(response.status_code, http_status.HTTP_201_CREATED)
 
 
 class ReferenceApiTests(APITestCase):

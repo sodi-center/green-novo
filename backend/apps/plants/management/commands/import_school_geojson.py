@@ -30,13 +30,28 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.accounts.models import School
-from apps.plants.models import Plant, PublicationStatus, Species, Status
+from apps.plants.models import Plant, PublicationStatus, Species, Status, canonical_species_key
 
 WEB_MERCATOR_R = 6378137.0
 
-# Округление координат для хранения и ключа дедупликации: 6 знаков ≈ 0,1 м —
-# точнее полевого GPS всё равно нет, зато повторный импорт даёт те же значения.
-COORD_DIGITS = 6
+# Округление координат для хранения: 7 знаков ≈ 1 см. Это не влияет на
+# точность карты, но позволяет различать два реально разных объекта, которые
+# полевой GPS записал в нескольких сантиметрах друг от друга.
+COORD_DIGITS = 7
+
+# Ключ дедупликации — школа + координатная ячейка с округлением до 5 знаков
+# (~1 м). Название в ключ не входит: вид/имя — атрибут наблюдения и может
+# уточняться при повторном обследовании, а физическая точка остаётся той же.
+# Внутри ячейки выбирается ближайшая ещё не занятая в этом прогоне карточка:
+# округление до метра поглощает шум повторного GPS-замера, но не перезаписывает
+# соседние разные растения на расстоянии десятков сантиметров.
+DEDUP_COORD_DIGITS = 5
+DEDUP_COORD_STEP = 10 ** -DEDUP_COORD_DIGITS
+DEDUP_COORD_HALF_STEP = DEDUP_COORD_STEP / 2
+# Полностью совпавшие точки (с учётом сантиметрового хранения) считаются тем же
+# объектом даже если уже были обновлены в этом прогоне — это защита от дублей
+# одинаковой строки в исходной выгрузке.
+EXACT_CLAIM_TOLERANCE_M = 0.02
 
 LAYER_NAMES = {
     "Tree": "Дерево",
@@ -96,7 +111,44 @@ STATE_TO_STATUS = {
     "ослабленные": STATUS_NEEDS_CARE,
 }
 
+# Явные ботанические синонимы из полевых выгрузок → нормализованное каноническое
+# название в справочнике Species. Таблица нужна потому, что после удаления
+# скобок/латиницы такие пары не совпадают даже подстрокой:
+#   «Робиния ложноакациевая» = Robinia pseudoacacia = «Акация белая (робиния)»;
+#   «Лириодендрон тюльпановый» = Liriodendron tulipifera = «Тюльпановое дерево».
+# Ключи и значения записаны уже после normalize_species_key. Не добавлять сюда
+# сорта/гибриды без подтверждения куратора справочника: ошибочный синоним хуже
+# нового неопределённого вида, потому что молча перепривязывает карточки.
+SPECIES_SYNONYMS = {
+    "робиния ложноакациевая": "акация белая робиния",
+    "робиния лжеакация": "акация белая робиния",
+    "лириодендрон тюльпановый": "тюльпановое дерево",
+}
+
 LAYER_FILE_RE = re.compile(r"^export_([A-Za-z]+)_\d{4}-\d{2}-\d{2}.*\.geojson$")
+LATIN_RE = re.compile(r"[A-Za-z]+")
+SPECIES_SPACE_RE = re.compile(r"\s+")
+COMMENT_SPECIES_RE = re.compile(
+    r"(?:^|[\n;.]\s*)вид\s*[:：\-–—]\s*([^;.\n,]+)", re.IGNORECASE
+)
+COMMENT_SPECIES_CHARS_RE = re.compile(r"^[А-Яа-яЁёA-Za-z×()\s-]+$")
+NON_SPECIES_COMMENT_MARKERS = (
+    "пень",
+    "не определ",
+    "неопредел",
+    "неизвест",
+    "вид не",
+    "нет вида",
+    "удален",
+    "выруб",
+    "повреж",
+    "сломан",
+    "состояние",
+    "требует",
+    "замен",
+    "рядом",
+    "около",
+)
 
 
 def web_mercator_to_lonlat(x, y):
@@ -132,8 +184,154 @@ def geometry_center(geometry):
 
 
 def normalize_species_key(name):
-    """Ключ сопоставления вида: регистронезависимо, ё≈е (разночтения в полевых данных)."""
-    return name.strip().casefold().replace("ё", "е")
+    """
+    Импортный ключ сопоставления вида: очистка разметки GeoJSON, затем canonical_species_key.
+
+    Базовая канонизация (края/повторные пробелы, Unicode-регистр, ё≈е) не
+    дублируется здесь и берётся из модели Species. Дальше удаляется только
+    специфичный для полевых выгрузок шум: скобки как знаки препинания (русское
+    народное уточнение внутри сохраняется), латиница, знак гибрида и пунктуация.
+    """
+    value = str(name)
+    value = value.replace("(", " ").replace(")", " ")
+    value = LATIN_RE.sub(" ", value)
+    value = value.replace("×", " ")
+    value = re.sub(r"[,;:.]+", " ", value)
+    return canonical_species_key(value).strip(" -–—")
+
+
+def species_reverse_substring_match(needle, candidate, min_length=5):
+    """
+    Совпадение подстрокой в любую сторону после нормализации.
+
+    Порог min_length отсекает короткие родовые слова вроде «дуб»/«ива», где
+    подстрочный матч почти всегда ботанически недоказуем. Точное равенство
+    проверяется отдельно и этим порогом не ограничивается.
+    """
+    if not needle or not candidate or needle == candidate:
+        return False
+    shorter, longer = sorted((needle, candidate), key=len)
+    return len(shorter) >= min_length and shorter in longer
+
+
+def species_substring_score(needle, candidate):
+    """
+    Score подстрочного совпадения: сначала направление, затем длина совпадения.
+
+    Более доказуемое направление — когда входное название длиннее и содержит
+    справочное («Клён полевой краснолистный» содержит «Клён полевой»). Если же
+    входное название короче справочного («Сосна» внутри «Сосна чёрная»), любые
+    такие кандидаты имеют одинаковую доказуемость независимо от длины их полного
+    названия: близость длин здесь не является ботаническим доказательством, а
+    несколько равных кандидатов ниже отклоняются как неоднозначные.
+    """
+    if not species_reverse_substring_match(needle, candidate):
+        return None
+    if candidate in needle:
+        return (1, len(candidate))
+    return (0, len(needle))
+
+
+def find_species_by_normalized_key(normalized_key):
+    """
+    Найти активный вид по нормализованному названию.
+
+    Сначала только точное равенство нормализованных ключей, затем обратное
+    подстрочное совпадение. Если лучших подстрочных кандидатов несколько с
+    одинаковым score, матч считается неоднозначным и вид не выбирается — лучше
+    создать неопределённый импортированный вид, чем молча привязать карточки
+    к неправильному растению.
+    """
+    if not normalized_key:
+        return None
+    rows = list(Species.objects.filter(archived_at__isnull=True).order_by("id"))
+
+    exact = []
+    substring = []
+    for species in rows:
+        candidate_key = normalize_species_key(species.name)
+        if candidate_key == normalized_key:
+            exact.append(species)
+            continue
+        score = species_substring_score(normalized_key, candidate_key)
+        if score is not None:
+            substring.append((species, score))
+
+    if exact:
+        # При нормализации могут сойтись «Вид» и «Вид (уточнение)». Короткое
+        # каноническое имя предпочтительнее; id делает выбор детерминированным.
+        return min(exact, key=lambda obj: (len(obj.name), obj.id))
+
+    if not substring:
+        return None
+    best_score = max(score for _, score in substring)
+    best = [species for species, score in substring if score == best_score]
+    return best[0] if len(best) == 1 else None
+
+
+def clean_species_candidate(value):
+    """Убрать служебную пунктуацию по краям фрагмента вида из комментария."""
+    return SPECIES_SPACE_RE.sub(" ", str(value)).strip(" \t\r\n.,;:()")
+
+
+def plausible_comment_species(candidate, allow_single_word=False):
+    """
+    Консервативная проверка, что комментарий действительно похож на название вида.
+
+    Для явной метки «Вид: ...» разрешено однословное название. Для комментария
+    без метки требуется минимум два слова — так «Размарин лекарственный»
+    извлекается, а служебные «Пень», «Сломан», «Не определён» не превращаются
+    в виды справочника.
+    """
+    candidate = clean_species_candidate(candidate)
+    if not candidate or len(candidate) > 80:
+        return False
+    normalized = canonical_species_key(candidate)
+    if any(marker in normalized for marker in NON_SPECIES_COMMENT_MARKERS):
+        return False
+    if not allow_single_word and re.search(
+        r"\b(на|в|во|у|от|до|по|за|под|над|возле)\b", normalized
+    ):
+        return False
+    if not COMMENT_SPECIES_CHARS_RE.fullmatch(candidate):
+        return False
+    words = [word for word in re.split(r"[\s-]+", candidate) if word.strip("()")]
+    if not words or len(words) > 4:
+        return False
+    if len(words) == 1 and not allow_single_word:
+        return False
+    return all(len(word.strip("()")) >= 2 for word in words)
+
+
+def extract_species_from_comment(comment):
+    """
+    Извлечь вид из комментария, когда основные поля kind/kinds пустые.
+
+    Основной контракт — простая метка «Вид: Спирея кантонская». Дополнительно
+    поддержан зафиксированный аудитом формат, когда весь короткий комментарий
+    является ботаническим названием («Размарин лекарственный»). Длинные или
+    содержательные комментарии не угадываем — ложный вид хуже species=None.
+    """
+    if not comment or not str(comment).strip():
+        return None
+    text = str(comment).strip()
+    match = COMMENT_SPECIES_RE.search(text)
+    if match:
+        candidate = clean_species_candidate(match.group(1))
+        if plausible_comment_species(candidate, allow_single_word=True):
+            return candidate
+        return None
+    candidate = clean_species_candidate(text)
+    if plausible_comment_species(candidate, allow_single_word=False):
+        return candidate
+    return None
+
+
+def is_stump_comment(comment):
+    """Комментарий обследования указывает, что объект — пень, а не живое растение."""
+    if not comment:
+        return False
+    return re.search(r"\bпень\b", str(comment).casefold()) is not None
 
 
 def parse_creation_date(raw):
@@ -191,13 +389,22 @@ def collect_geojson_sources(path):
 
 
 def extract_species_name(properties):
-    """Вид из полей kind (деревья) / kinds (кусты, изгороди). Составные — первый вид."""
+    """
+    Вид из полей kind (деревья) / kinds (кусты, изгороди). Составные — первый вид.
+
+    Если основное поле пустое, часть полевых бригад вписывала вид в комментарий
+    («Вид:Спирея кантонская» или просто «Размарин лекарственный») — используем
+    консервативное извлечение оттуда вместо потери species.
+    """
     raw = properties.get("kind") or properties.get("kinds")
-    if not raw or not str(raw).strip():
-        return None, None
-    raw = str(raw).strip()
-    first = raw.split(";")[0].strip()
-    return first, raw
+    if raw and str(raw).strip():
+        raw = str(raw).strip()
+        first = raw.split(";")[0].strip()
+        return first, raw
+    comment_species = extract_species_from_comment(properties.get("comment"))
+    if comment_species:
+        return comment_species, None
+    return None, None
 
 
 def build_description(properties, layer, full_kinds):
@@ -221,15 +428,27 @@ def build_description(properties, layer, full_kinds):
 
 
 def resolve_status_name(properties):
-    """Статус состояния карточки по повреждениям и категории состояния."""
+    """
+    Статус состояния карточки по категории состояния, признаку пня и повреждениям.
+
+    «Сухостой» и пень — терминальные состояния и проверяются раньше повреждений:
+    мёртвое дерево с повреждениями является кандидатом на замену, а не объектом
+    ухода/полива.
+    """
+    state = properties.get("stateCategory")
+    state_status = None
+    if state and str(state).strip():
+        state_status = STATE_TO_STATUS.get(str(state).strip().casefold())
+    if state_status == STATUS_REPLACE:
+        return STATUS_REPLACE
+    if is_stump_comment(properties.get("comment")):
+        return STATUS_REPLACE
+
     damages = properties.get("plantDamages")
     if damages and str(damages).strip():
         return STATUS_NEEDS_CARE
-    state = properties.get("stateCategory")
-    if state and str(state).strip():
-        mapped = STATE_TO_STATUS.get(str(state).strip().casefold())
-        if mapped:
-            return mapped
+    if state_status:
+        return state_status
     return STATUS_HEALTHY
 
 
@@ -241,14 +460,69 @@ def build_plant_name(species_name, layer, feature_id):
     return f"{base} №{feature_id}"
 
 
+def dedup_coord_cell(lat, lon):
+    """Координатная ячейка дедупликации (~1 м): округление до 5 знаков."""
+    return round(lat, DEDUP_COORD_DIGITS), round(lon, DEDUP_COORD_DIGITS)
+
+
+def plant_distance_m(plant, lat, lon):
+    """Приблизительное расстояние от карточки до точки в метрах на малых дистанциях."""
+    lat_m = (plant.latitude - lat) * 111_320.0
+    lon_scale = 111_320.0 * math.cos(math.radians(lat))
+    lon_m = (plant.longitude - lon) * lon_scale
+    return math.hypot(lat_m, lon_m)
+
+
+def find_dedup_plant(school, lat, lon, claimed_plant_ids):
+    """
+    Найти существующую карточку для точки импорта.
+
+    Ключ — школа + ячейка координат с округлением до 5 знаков; name намеренно
+    не участвует, потому что имя/вид может уточняться при повторном обследовании.
+    Внутри метровой ячейки берётся ближайшая карточка, ещё не занятая другим
+    feature текущего прогона. Это важно для пар деревьев одного вида на
+    расстоянии сантиметров: грубая ячейка у них одна, но ближайшие координаты и
+    claim-set разделяют объекты вместо взаимной перезаписи.
+
+    Заархивированные карточки участвуют в поиске: если ближайшее совпадение в
+    архиве, импорт вернёт skip и не создаст фантом поверх решения оператора.
+    """
+    cell_lat, cell_lon = dedup_coord_cell(lat, lon)
+    epsilon = 1e-12
+    candidates = list(
+        Plant.objects.filter(
+            school=school,
+            latitude__gte=cell_lat - DEDUP_COORD_HALF_STEP - epsilon,
+            latitude__lte=cell_lat + DEDUP_COORD_HALF_STEP + epsilon,
+            longitude__gte=cell_lon - DEDUP_COORD_HALF_STEP - epsilon,
+            longitude__lte=cell_lon + DEDUP_COORD_HALF_STEP + epsilon,
+        ).order_by("id")
+    )
+    if not candidates:
+        return None
+
+    ordered = sorted(candidates, key=lambda plant: (plant_distance_m(plant, lat, lon), plant.id))
+    for plant in ordered:
+        if plant.id not in claimed_plant_ids:
+            return plant
+
+    # Дословный дубль одной и той же строки выгрузки не должен плодить вторую
+    # карточку только потому, что первая уже занята claim-set. Допуск очень
+    # маленький (2 см) и не сливает разные деревья в 10 см друг от друга.
+    nearest = ordered[0]
+    if plant_distance_m(nearest, lat, lon) <= EXACT_CLAIM_TOLERANCE_M:
+        return nearest
+    return None
+
+
 class Command(BaseCommand):
     help = (
         "Импорт полевых данных школы из GeoJSON-экспортов (слои Tree/Bush/Hedge/"
         "Flower/VertGreen/TreeShrubArray, EPSG:3857) в карточки растений. "
         "Карточки создаются сразу опубликованными: это первичные полевые данные "
         "школ, а не пользовательский контент. Идемпотентно: ключ дедупликации — "
-        "школа + координаты (6 знаков) + название; повторный прогон обновляет "
-        "карточки без дублей. Заархивированные карточки не трогаем. "
+        "школа + координатная ячейка (5 знаков, ~1 м) без названия; повторный "
+        "прогон обновляет карточки без дублей. Заархивированные карточки не трогаем. "
         "Требует заполненного справочника статусов (seed_plants_reference)."
     )
 
@@ -284,6 +558,7 @@ class Command(BaseCommand):
         created_species = []
         stats = {}  # layer -> [imported, skipped]
         total_created = total_updated = total_skipped = 0
+        claimed_plant_ids = set()  # карточки, уже занятые feature текущего прогона
 
         with transaction.atomic():
             for layer, filename, data in sources:
@@ -295,7 +570,13 @@ class Command(BaseCommand):
                 layer_stats = stats.setdefault(layer, [0, 0])
                 for feature in data.get("features", []):
                     result = self.import_feature(
-                        feature, layer, school, statuses, species_cache, created_species
+                        feature,
+                        layer,
+                        school,
+                        statuses,
+                        species_cache,
+                        created_species,
+                        claimed_plant_ids,
                     )
                     if result == "skipped":
                         layer_stats[1] += 1
@@ -337,39 +618,75 @@ class Command(BaseCommand):
         return school
 
     def resolve_species(self, species_name, layer, cache, created_species):
-        """Вид из справочника: точное совпадение, затем ё≈е; иначе — создание."""
+        """
+        Вид из справочника: синонимы, канонический ключ, импортный fuzzy-match, затем создание.
+
+        canonical_species_key — единственный ключ дедупликации самого справочника
+        Species (края/повторные пробелы, Unicode-регистр, ё≈е). Поверх него импорт
+        применяет только GeoJSON-специфичное сопоставление #63: явные ботанические
+        синонимы, очистку скобок/латиницы и консервативный подстрочный матч.
+        """
         if not species_name:
             return None
-        exact_key = species_name.strip().casefold()
+        exact_key = canonical_species_key(str(species_name))
         if exact_key in cache:
             return cache[exact_key]
 
-        species = Species.objects.filter(
-            name_key=exact_key, archived_at__isnull=True
-        ).first()
+        normalized = normalize_species_key(species_name)
+        species = None
+
+        canonical_key = SPECIES_SYNONYMS.get(normalized)
+        if canonical_key:
+            species = find_species_by_normalized_key(canonical_key)
+            if species is not None:
+                self.stdout.write(
+                    f"  Синоним вида «{species_name}» сопоставлен со справочником: "
+                    f"{species.name}"
+                )
+
         if species is None:
-            normalized = normalize_species_key(species_name)
+            species = Species.objects.filter(
+                name_key=exact_key, archived_at__isnull=True
+            ).first()
+
+        if species is None:
+            # Защита для строк, созданных до миграции 0009: их сохранённый
+            # name_key может ещё быть старым strip/casefold без сжатия пробелов и ё→е.
             candidates = [
                 obj
-                for obj in Species.objects.filter(archived_at__isnull=True)
-                if normalize_species_key(obj.name) == normalized
+                for obj in Species.objects.filter(archived_at__isnull=True).order_by("id")
+                if canonical_species_key(obj.name) == exact_key
             ]
             species = candidates[0] if candidates else None
 
         if species is None:
+            species = find_species_by_normalized_key(normalized)
+
+        if species is None:
             species = Species.objects.create(
-                name=species_name.strip(),
+                name=str(species_name).strip(),
                 group_and_form=LAYER_GROUPS.get(layer, ""),
                 watering_note="Вид импортирован из полевых данных школ — нормы полива не заданы.",
             )
             created_species.append(species.name)
             self.stdout.write(f"  Создан вид: {species.name} (слой {layer})")
-        else:
+        elif canonical_key is None:
             self.stdout.write(f"  Вид сопоставлен со справочником: {species.name}")
         cache[exact_key] = species
         return species
 
-    def import_feature(self, feature, layer, school, statuses, species_cache, created_species):
+    def import_feature(
+        self,
+        feature,
+        layer,
+        school,
+        statuses,
+        species_cache,
+        created_species,
+        claimed_plant_ids=None,
+    ):
+        if claimed_plant_ids is None:
+            claimed_plant_ids = set()
         properties = feature.get("properties") or {}
         feature_id = properties.get("_id") or feature.get("id") or "?"
 
@@ -408,13 +725,7 @@ class Command(BaseCommand):
             "is_outdoor": True,
             "publication_status": PublicationStatus.PUBLISHED,
         }
-        lookup = {
-            "school": school,
-            "latitude": lat,
-            "longitude": lon,
-            "name": name,
-        }
-        existing = Plant.objects.filter(**lookup).first()
+        existing = find_dedup_plant(school, lat, lon, claimed_plant_ids)
         if existing is not None and existing.archived_at is not None:
             self.stdout.write(
                 self.style.WARNING(
@@ -423,5 +734,20 @@ class Command(BaseCommand):
             )
             return "skipped"
 
-        _, created = Plant.objects.update_or_create(**lookup, defaults=defaults)
+        values = {
+            **defaults,
+            "name": name,
+            "latitude": lat,
+            "longitude": lon,
+        }
+        if existing is None:
+            plant = Plant.objects.create(school=school, **values)
+            created = True
+        else:
+            plant = existing
+            for field, value in values.items():
+                setattr(plant, field, value)
+            plant.save()
+            created = False
+        claimed_plant_ids.add(plant.id)
         return "created" if created else "updated"

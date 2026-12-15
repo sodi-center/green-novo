@@ -113,12 +113,12 @@ export interface Plant {
 
 export interface PlantWrite {
   name: string;
+  responsible_user_id?: number | null;
   species_id: number | null;
   status_id: number;
   phenophase_id: number | null;
   place_description: string;
   planting_date: string;
-  last_pruning_at: string | null;
   latitude: number;
   longitude: number;
   soil_type: string;

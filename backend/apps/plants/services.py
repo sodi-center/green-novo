@@ -56,7 +56,8 @@ def plant_history_values(plant):
     return values
 
 
-def record_plant_changes(plant, before, user):
+def record_plant_changes(plant, before, user, *, plant_request=None):
+    request_type = plant_request.type if plant_request is not None else None
     for field, value in plant_history_values(plant).items():
         if before[field] != value:
             HistoryEntry.objects.create(
@@ -65,5 +66,7 @@ def record_plant_changes(plant, before, user):
                 field=field,
                 old_value=before[field],
                 new_value=value,
+                request=plant_request,
+                request_type=request_type,
                 user=user,
             )
