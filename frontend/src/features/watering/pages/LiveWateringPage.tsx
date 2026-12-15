@@ -1,10 +1,9 @@
 import { IonAlert, IonButton, IonButtons, IonChip, IonContent, IonHeader, IonIcon, IonInput, IonItem, IonLabel, IonList, IonPage, IonSearchbar, IonSegment, IonSegmentButton, IonTextarea, IonTitle, IonToolbar, useIonViewWillLeave } from "@ionic/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { calendarClearOutline, chevronBackOutline, chevronForwardOutline, leafOutline, timeOutline, waterOutline } from "ionicons/icons";
+import { calendarClearOutline, chevronBackOutline, chevronForwardOutline, leafOutline } from "ionicons/icons";
 import { isAxiosError } from "axios";
 import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { fetchPlants } from "../../plants/api";
-import { EmptyState } from "../../../shared/components/EmptyState";
 import { useAuthStore } from "../../../shared/stores/auth";
 import { assignScheduleFromNorm, cancelWatering, createSchedule, fetchAllWateringLogs, markPlantWatered, updateSchedule } from "../api";
 import { WeatherForecast } from "../components/WeatherForecast";
@@ -44,11 +43,7 @@ function LiveCalendar({ plants, schedules, onBack, onOpen }: { plants: Plant[]; 
       <div className="watering-calendar-toolbar"><strong>{month.toLocaleDateString("ru-RU", { month: "long", year: "numeric" })}</strong><IonButton fill="clear" aria-label="Предыдущий месяц" onClick={() => move(-1)}><IonIcon slot="icon-only" icon={chevronBackOutline} /></IonButton><IonButton fill="clear" aria-label="Следующий месяц" onClick={() => move(1)}><IonIcon slot="icon-only" icon={chevronForwardOutline} /></IonButton></div>
       <div className="watering-calendar-grid">{["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"].map((day) => <span key={day} className="watering-weekday">{day}</span>)}{Array.from({ length: first }, (_, i) => <span key={`empty-${i}`} />)}{days.map((day) => <IonButton fill="clear" key={day.toISOString()} aria-label={day.toLocaleDateString("ru-RU")} aria-pressed={same(day, selected)} className={`watering-calendar-day ${schedules.some((item) => plannedOn(item, day)) ? "planned" : ""} ${same(day, selected) ? "selected" : ""}`} onClick={() => setSelected(day)}>{day.getDate()}</IonButton>)}</div>
       <IonChip color="primary">Полив по плану</IonChip><h2 className="watering-calendar-date">{selected.toLocaleDateString("ru-RU", { day: "numeric", month: "long", weekday: "long" })}</h2>
-      {events.length ? <IonList>{events.map((item) => { const plant = plants.find((p) => String(p.id) === item.plantId); return plant ? <IonItem button key={item.id} onClick={() => onOpen(plant.id)}><IonLabel><h3>{plant.name}</h3><p>{plant.place_description}</p></IonLabel></IonItem> : null; })}</IonList> : (
-        <EmptyState compact icon={calendarClearOutline} title="Поливов нет">
-          <p>На выбранный день поливы не запланированы. Выберите другую дату или проверьте расписание растения.</p>
-        </EmptyState>
-      )}
+      {events.length ? <IonList>{events.map((item) => { const plant = plants.find((p) => String(p.id) === item.plantId); return plant ? <IonItem button key={item.id} onClick={() => onOpen(plant.id)}><IonLabel><h3>{plant.name}</h3><p>{plant.place_description}</p></IonLabel></IonItem> : null; })}</IonList> : <div className="watering-empty">На этот день поливов нет</div>}
     </div>
   </div>;
 }
@@ -163,30 +158,6 @@ export function LiveWateringPage({ tabPress }: { tabPress: number }) {
     mutation.mutate({ action: "cancel", plantId: plant.id, navigationVersion: navigationVersion.current, logId: targetLog.id, reason: cancelReason, interval, volume, notes });
   }
   const calendarSchedules = schedules.filter((item) => item.plant && item.next_watering_date).map((item) => ({ id: String(item.id), plantId: String(item.plant), interval: item.interval_days, volume: item.water_amount_ml ?? 0, next: `${item.next_watering_date}T12:00:00`, last: item.last_watered_at, time: "", notes: item.notes, soil: "", moisture: "", weather: item.weather_adjustment_enabled, logs: [] }));
-  const scheduleListEmpty = plants.length === 0
-    ? {
-      title: "Растений пока нет",
-      text: "Активных растений пока нет. Сначала добавьте растение в разделе «Растения», затем назначьте ему полив.",
-    }
-    : search.trim()
-      ? {
-        title: "Ничего не найдено",
-        text: "По этому запросу расписаний нет. Измените поиск или переключите фильтр.",
-      }
-      : schedules.length === 0
-        ? {
-          title: "Расписаний пока нет",
-          text: "Назначьте полив растению из блока «Требуют настройки», и расписание появится здесь.",
-        }
-        : filter === "today"
-          ? {
-            title: "Поливов на сегодня нет",
-            text: "Всё полито или срок ещё не наступил. Переключитесь на «Все», чтобы увидеть расписания.",
-          }
-          : {
-            title: "Расписаний пока нет",
-            text: "Для активных растений расписания не найдены. Проверьте блок «Требуют настройки».",
-          };
 
   return <IonPage><IonHeader><IonToolbar color="primary"><IonTitle>Полив</IonTitle><IonButtons slot="end"><IonButton aria-label="Календарь полива" title="Календарь полива" onClick={() => navigate("calendar")}><IonIcon slot="icon-only" icon={calendarClearOutline} /></IonButton></IonButtons></IonToolbar></IonHeader><IonContent className="ion-padding">
     {(plantsQuery.isPending || schedulesQuery.isPending) ? <div className="watering-view" role="status">Загрузка...</div> : (plantsQuery.isError || schedulesQuery.isError) ? <div className="watering-view" role="alert">Не удалось загрузить данные. <IonButton fill="clear" onClick={() => { void plantsQuery.refetch(); void schedulesQuery.refetch(); }}>Повторить</IonButton></div> : <>
@@ -198,11 +169,7 @@ export function LiveWateringPage({ tabPress }: { tabPress: number }) {
         </IonSegment>
         <WeatherForecast />
         <IonSearchbar className="watering-search" aria-label="Поиск растения" placeholder="Поиск растения" value={search} onIonInput={(event) => setSearch(event.detail.value ?? "")} />
-        {shown.length ? <IonList className="watering-list">{shown.map((item) => { const p = plants.find((plantItem) => plantItem.id === item.plant)!; return <IonItem button key={item.id} onClick={() => open(p.id)}><IonIcon slot="start" icon={leafOutline} color="primary" /><IonLabel><h3>{p.name}</h3><p>{p.place_description} · Каждые {item.interval_days} дн.</p></IonLabel></IonItem>; })}</IonList> : (
-          <EmptyState icon={waterOutline} title={scheduleListEmpty.title}>
-            <p>{scheduleListEmpty.text}</p>
-          </EmptyState>
-        )}
+        {shown.length ? <IonList className="watering-list">{shown.map((item) => { const p = plants.find((plantItem) => plantItem.id === item.plant)!; return <IonItem button key={item.id} onClick={() => open(p.id)}><IonIcon slot="start" icon={leafOutline} color="primary" /><IonLabel><h3>{p.name}</h3><p>{p.place_description} · Каждые {item.interval_days} дн.</p></IonLabel></IonItem>; })}</IonList> : <div className="watering-empty">Нет расписаний по выбранному фильтру</div>}
         {missing.length > 0 && <section className="watering-missing"><h2>Требуют настройки ({missing.length})</h2><IonList className="watering-list">{missing.map((p) => <IonItem button key={p.id} onClick={() => open(p.id)}><IonIcon slot="start" icon={leafOutline} color="primary" /><IonLabel><h3>{p.name}</h3><p>{p.place_description}</p></IonLabel><IonChip slot="end" color="danger">Нет расписания</IonChip></IonItem>)}</IonList></section>}
       </div>}
       {view === "calendar" && <LiveCalendar plants={plants} schedules={calendarSchedules} onBack={() => navigate("list")} onOpen={open} />}
@@ -210,7 +177,7 @@ export function LiveWateringPage({ tabPress }: { tabPress: number }) {
         <IonButton className="watering-back" fill="clear" onClick={back}><IonIcon slot="start" icon={chevronBackOutline} />Назад</IonButton>
         <div className="watering-detail-heading"><h1>{plant.name}</h1>{schedule && canEdit && <IonButton fill="clear" onClick={edit}>Изменить</IonButton>}</div>
         <div className="watering-list"><div className="watering-history-row"><span>Место</span><strong>{plant.place_description}</strong></div>
-          {schedule ? <><div className="watering-history-row"><span>Интервал</span><strong>Каждые {schedule.interval_days} дн.</strong></div><div className="watering-history-row"><span>Объём воды</span><strong>{schedule.water_amount_ml == null ? "Не указан" : `${schedule.water_amount_ml} мл`}</strong></div><div className="watering-history-row"><span>Статус</span><strong>{schedule.status ? labels[schedule.status] : "Нет даты"}</strong></div><div className="watering-history-row"><span>Следующий полив</span><strong>{schedule.next_watering_date ?? "Не указан"}</strong></div></> : <EmptyState compact icon={waterOutline} title="Расписания пока нет"><p>Назначьте интервал, чтобы растение не пропускало полив.</p></EmptyState>}
+          {schedule ? <><div className="watering-history-row"><span>Интервал</span><strong>Каждые {schedule.interval_days} дн.</strong></div><div className="watering-history-row"><span>Объём воды</span><strong>{schedule.water_amount_ml == null ? "Не указан" : `${schedule.water_amount_ml} мл`}</strong></div><div className="watering-history-row"><span>Статус</span><strong>{schedule.status ? labels[schedule.status] : "Нет даты"}</strong></div><div className="watering-history-row"><span>Следующий полив</span><strong>{schedule.next_watering_date ?? "Не указан"}</strong></div></> : <div className="watering-empty">Нет расписания</div>}
         </div>
         <div className="watering-actions">
           {canWater && (recentlyWatered ? <IonButton color="danger" disabled={mutation.isPending} onClick={() => user?.role === "student" ? navigate("cancel-request") : openCancellation()}>{user?.role === "student" ? "Заявка на отмену" : "Отменить полив"}</IonButton> : <IonButton disabled={mutation.isPending} onClick={() => setConfirm(true)}>Отметить полив</IonButton>)}
@@ -229,7 +196,7 @@ export function LiveWateringPage({ tabPress }: { tabPress: number }) {
           <div className="watering-actions"><IonButton type="submit" color="danger" disabled={mutation.isPending || logs.isFetching || logs.isError || !targetLog || !cancelReason.trim()}>Отменить полив</IonButton><IonButton fill="outline" disabled={mutation.isPending} onClick={back}>Назад</IonButton></div>
         </form>
       </div>}
-      {view === "history" && plant && <div className="watering-view"><IonButton className="watering-back" fill="clear" onClick={back}><IonIcon slot="start" icon={chevronBackOutline} />Назад</IonButton><h1>Журнал поливов</h1><p>{plant.name}</p>{logs.isPending ? <p>Загрузка...</p> : logs.isError ? <p role="alert">Не удалось загрузить журнал. <IonButton fill="clear" onClick={() => void logs.refetch()}>Повторить</IonButton></p> : logs.data.length ? <IonList className="watering-list">{logs.data.map((item) => <IonItem key={item.id}><IonLabel><h3>{new Date(item.watered_at).toLocaleString("ru-RU")}</h3><p>Пользователь №{item.watered_by}</p>{item.cancelled_at && <><p>Отменено: {new Date(item.cancelled_at).toLocaleString("ru-RU")}</p>{item.cancelled_by != null && <p>Отменил: пользователь №{item.cancelled_by}</p>}<p>Причина: {item.cancellation_reason}</p></>}</IonLabel></IonItem>)}</IonList> : <EmptyState compact icon={timeOutline} title="Записей пока нет"><p>Отмеченные поливы этого растения появятся здесь.</p></EmptyState>}</div>}
+      {view === "history" && plant && <div className="watering-view"><IonButton className="watering-back" fill="clear" onClick={back}><IonIcon slot="start" icon={chevronBackOutline} />Назад</IonButton><h1>Журнал поливов</h1><p>{plant.name}</p>{logs.isPending ? <p>Загрузка...</p> : logs.isError ? <p role="alert">Не удалось загрузить журнал. <IonButton fill="clear" onClick={() => void logs.refetch()}>Повторить</IonButton></p> : logs.data.length ? <IonList className="watering-list">{logs.data.map((item) => <IonItem key={item.id}><IonLabel><h3>{new Date(item.watered_at).toLocaleString("ru-RU")}</h3><p>Пользователь №{item.watered_by}</p>{item.cancelled_at && <><p>Отменено: {new Date(item.cancelled_at).toLocaleString("ru-RU")}</p>{item.cancelled_by != null && <p>Отменил: пользователь №{item.cancelled_by}</p>}<p>Причина: {item.cancellation_reason}</p></>}</IonLabel></IonItem>)}</IonList> : <div className="watering-empty">Записей пока нет</div>}</div>}
       {view === "edit" && plant && canEdit && <div className="watering-view">
         <IonButton className="watering-back" fill="clear" onClick={back}><IonIcon slot="start" icon={chevronBackOutline} />Назад</IonButton><h1>{formMode?.kind === "edit" ? "Редактировать расписание" : "Назначить расписание"}</h1>
         <form className="watering-form" onSubmit={submit}><div className="watering-form-grid">

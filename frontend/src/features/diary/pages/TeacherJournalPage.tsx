@@ -1,8 +1,6 @@
 import { useState, useEffect } from 'react';
 import { IonPage, useIonViewWillEnter } from '@ionic/react';
-import { bookOutline, searchOutline } from 'ionicons/icons';
 import { diaryApi } from '../api';
-import { EmptyState } from '../../../shared/components/EmptyState';
 
 // build: K7D4B7
 
@@ -71,8 +69,6 @@ export const TeacherJournalPage = () => {
 
   if (error) return <div style={{ padding: '20px', color: 'red' }}>Ошибка: {error}</div>;
 
-  const hasActiveFilter = Boolean(filterPlant || filterKind || filterProblem);
-
   return (
     <IonPage>
       <div style={{ padding: '20px', height: '100vh', overflowY: 'auto', backgroundColor: '#f5f5f5', boxSizing: 'border-box' }}>
@@ -105,16 +101,7 @@ export const TeacherJournalPage = () => {
           {loading && entries.length === 0 ? (
             <p style={{ textAlign: 'center', color: '#666' }}>Загрузка журнала...</p>
           ) : entries.length === 0 ? (
-            <EmptyState
-              icon={hasActiveFilter ? searchOutline : bookOutline}
-              title={hasActiveFilter ? 'Ничего не найдено' : 'Записей пока нет'}
-            >
-              <p>
-                {hasActiveFilter
-                  ? 'По выбранным фильтрам записей нет. Попробуйте изменить или сбросить фильтры.'
-                  : 'Записей журнала пока нет. Когда ученики добавят наблюдения, они появятся здесь.'}
-              </p>
-            </EmptyState>
+            <p style={{ textAlign: 'center', color: '#666' }}>По вашему запросу записей не найдено.</p>
           ) : (
             <div>
               {entries.map((entry) => (
