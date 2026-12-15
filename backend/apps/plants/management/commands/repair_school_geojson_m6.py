@@ -10,7 +10,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
 
-from apps.plants.models import Plant, Species, Status
+from apps.plants.models import Plant, Species, Status, canonical_species_key
 
 from .import_school_geojson import (
     LAYER_GROUPS,
@@ -228,7 +228,7 @@ class Command(BaseCommand):
     def resolve_repair_species(self, species_name, layer, cache):
         """Тот же контракт матчинга, что у импорта, но без создания вида."""
         del layer  # слой нужен только при создании; оставлен в сигнатуре явно
-        exact_key = species_name.strip().casefold()
+        exact_key = canonical_species_key(species_name)
         if exact_key in cache:
             return cache[exact_key]
         normalized = normalize_species_key(species_name)
@@ -255,6 +255,6 @@ class Command(BaseCommand):
                 "нормы полива не заданы."
             ),
         )
-        cache[species_name.strip().casefold()] = species
+        cache[canonical_species_key(species_name)] = species
         self.stdout.write(f"  Создан вид из комментария: {species.name} (слой {layer})")
         return species

@@ -128,6 +128,8 @@ class PlantRequestsApiTests(APITestCase):
                 ).latest("pk")
                 self.assertEqual((entry.old_value, entry.new_value), ("pending", decision))
                 self.assertEqual(entry.user_id, request.curator_id)
+                self.assertEqual(entry.request_id, request.pk)
+                self.assertEqual(entry.request_type, request.type)
         return response
 
     def test_routes_authentication_scope_and_archived_requests(self):
@@ -769,7 +771,10 @@ class PlantRequestsApiTests(APITestCase):
             self.assertEqual(Plant.objects.count(), count)
             self.assertEqual(self._state((Species,)), before)
             entries = {row.field: row for row in HistoryEntry.objects.filter(object_id=plant.pk)}
-            self.assertEqual(set(entries), {"request_status", "status", "archived_at"})
+            expected_fields = {"request_status", "status", "archived_at"}
+            if source:
+                expected_fields.add("replacement_new_plant")
+            self.assertEqual(set(entries), expected_fields)
             self.assertEqual((entries["status"].old_value, entries["status"].new_value),
                              (str(self.healthy.pk), str(self.replacement_status.pk)))
             self.assertEqual(entries["archived_at"].old_value, "")
@@ -777,6 +782,71 @@ class PlantRequestsApiTests(APITestCase):
             self._auth(self.student)
             self._create(expected=404, type="replacement", plant=plant.pk)
             self._auth(self.curator)
+
+    def test_replacement_approval_links_old_and_new_plants_in_traceable_history(self):
+        """Одобренная замена оставляет двустороннюю связь растений в истории."""
+        old_plant = make_plant(self.school, self.healthy)
+        replacement = make_plant(self.school, self.healthy, name="Новый клён у спортзала")
+        item = self._request(type="replacement", plant=old_plant, new_plant=replacement)
+        self._auth(self.curator)
+
+        self._decide(item)
+
+        old_link = HistoryEntry.objects.get(
+            object_type="plant", object_id=old_plant.pk, field="replacement_new_plant",
+        )
+        self.assertEqual((old_link.old_value, old_link.new_value), ("", str(replacement.pk)))
+        self.assertEqual((old_link.request_id, old_link.request_type), (item.pk, "replacement"))
+        self.assertEqual(old_link.user_id, self.curator.pk)
+
+        new_link = HistoryEntry.objects.get(
+            object_type="plant", object_id=replacement.pk, field="replacement_for_plant",
+        )
+        self.assertEqual((new_link.old_value, new_link.new_value), ("", str(old_plant.pk)))
+        self.assertEqual((new_link.request_id, new_link.request_type), (item.pk, "replacement"))
+        self.assertEqual(new_link.user_id, self.curator.pk)
+
+        entries = list(HistoryEntry.objects.filter(request=item))
+        self.assertEqual(
+            {(entry.object_id, entry.field) for entry in entries},
+            {
+                (old_plant.pk, "status"),
+                (old_plant.pk, "archived_at"),
+                (old_plant.pk, "replacement_new_plant"),
+                (old_plant.pk, "request_status"),
+                (replacement.pk, "replacement_for_plant"),
+            },
+        )
+        for entry in entries:
+            with self.subTest(field=entry.field, object_id=entry.object_id):
+                self.assertEqual(entry.request_id, item.pk)
+                self.assertEqual(entry.request_type, Request.Type.REPLACEMENT)
+
+    def test_request_history_entries_expose_request_id_and_type_in_api(self):
+        """Все записи, порождённые решением заявки, трассируются к ней через API истории."""
+        plant = make_plant(self.school, self.healthy, species=self.species)
+        item = self._request(type="correction", plant=plant, proposed_species="")
+        self._auth(self.curator)
+
+        self._decide(item, species_id=self.selected.pk, reason="Проверено по фото")
+
+        entries = list(HistoryEntry.objects.filter(object_type="plant", object_id=plant.pk))
+        self.assertEqual(
+            {entry.field for entry in entries},
+            {"species", "request_status", "request_decision_reason"},
+        )
+        for entry in entries:
+            with self.subTest(field=entry.field):
+                self.assertEqual(entry.request_id, item.pk)
+                self.assertEqual(entry.request_type, Request.Type.CORRECTION)
+
+        response = self.client.get(reverse("plants-history", args=[plant.pk]))
+        self.assertEqual(response.status_code, 200, response.data)
+        rows = {row["field"]: row for row in response.data["results"]}
+        for field in ("species", "request_status", "request_decision_reason"):
+            with self.subTest(api_field=field):
+                self.assertEqual(rows[field]["request_id"], item.pk)
+                self.assertEqual(rows[field]["request_type"], "correction")
 
     def test_replacement_validation_and_missing_status_are_atomic(self):
         self._auth(self.curator)
@@ -813,6 +883,25 @@ class PlantRequestsApiTests(APITestCase):
         self._decide(self._request(type="new_species", plant=None), "reject")
         self.assertEqual(HistoryEntry.objects.count(), count)
 
+    def test_species_approval_reuses_yo_and_whitespace_variant(self):
+        """«Берёза»/«Береза» и повторные пробелы — один вид справочника, а не дубли."""
+        existing = Species.objects.create(name="Берёза   повислая")
+        self.assertEqual(existing.name_key, "береза повислая")
+        plant = make_plant(self.school, self.healthy)
+        item = self._request(
+            type="correction", plant=plant, proposed_species="  Береза \t  повислая  ",
+        )
+        count = Species.objects.count()
+        self._auth(self.curator)
+
+        self._decide(item)
+
+        self.assertEqual(Species.objects.count(), count)
+        plant.refresh_from_db()
+        self.assertEqual(plant.species_id, existing.pk)
+        existing.refresh_from_db()
+        self.assertEqual(existing.name, "Берёза   повислая")
+
     def test_unicode_species_reuse_and_database_uniqueness(self):
         """Разный регистр русского названия не создаёт новый активный вид."""
         self._auth(self.curator)
@@ -826,7 +915,7 @@ class PlantRequestsApiTests(APITestCase):
         self.species.name = "Дуб обновлённый"
         self.species.save(update_fields=["name"])
         self.species.refresh_from_db()
-        self.assertEqual(self.species.name_key, "дуб обновлённый")
+        self.assertEqual(self.species.name_key, "дуб обновленный")
 
     def test_seed_reuses_normalized_species_name(self):
         """Seed обновляет вид другого регистра без дубля и не меняет его ID."""
@@ -855,6 +944,31 @@ class PlantRequestsApiTests(APITestCase):
         self.assertEqual(self._state((Species,)), before)
         self.selected.archive()
         migration.populate_name_keys(apps, SimpleNamespace(connection=connection))
+        self.selected.refresh_from_db()
+        self.assertEqual(self.selected.name_key, self.species.name_key)
+
+    def test_canonical_name_key_backfill_and_duplicate_stop_without_merge(self):
+        """Миграция 0009 пересчитывает ключи, но активные ё/е-дубли не склеивает автоматически."""
+        migration = import_module("apps.plants.migrations.0009_species_canonical_name_key")
+        self.species.name = "Берёза   повислая"
+        self.species.save(update_fields=["name"])
+        Species.objects.filter(pk=self.species.pk).update(name_key="legacy-key")
+
+        migration.populate_canonical_name_keys(apps, SimpleNamespace(connection=connection))
+
+        self.species.refresh_from_db()
+        self.assertEqual(self.species.name_key, "береза повислая")
+
+        Species.objects.filter(pk=self.selected.pk).update(
+            name="Береза повислая", name_key="another-legacy-key",
+        )
+        before = self._state((Species,))
+        with self.assertRaisesRegex(RuntimeError, "Дубли активных видов"), transaction.atomic():
+            migration.populate_canonical_name_keys(apps, SimpleNamespace(connection=connection))
+        self.assertEqual(self._state((Species,)), before)
+
+        self.selected.archive()
+        migration.populate_canonical_name_keys(apps, SimpleNamespace(connection=connection))
         self.selected.refresh_from_db()
         self.assertEqual(self.selected.name_key, self.species.name_key)
 

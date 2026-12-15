@@ -14,6 +14,8 @@ use_weather_forecast, is_outdoor.
 переезжает в accounts вместе с расширением School (решение владельца
 от 07.12.2026).
 """
+import re
+
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator, RegexValidator
@@ -25,6 +27,13 @@ hex_color_validator = RegexValidator(
     regex=r"^#[0-9a-fA-F]{6}$",
     message="Цвет задаётся в формате #rrggbb (например, #4caf50).",
 )
+
+_SPECIES_WHITESPACE_RE = re.compile(r"\s+")
+
+
+def canonical_species_key(name: str) -> str:
+    """Ключ дедупликации вида: края/повторные пробелы, Unicode-регистр и ё≈е."""
+    return _SPECIES_WHITESPACE_RE.sub(" ", name.strip().casefold()).replace("ё", "е")
 
 
 class PublicationStatus(models.TextChoices):
@@ -78,10 +87,10 @@ class Species(BaseModel):
 
     def clean(self):
         super().clean()
-        self.name_key = self.name.strip().casefold()
+        self.name_key = canonical_species_key(self.name)
 
     def save(self, *args, **kwargs):
-        self.name_key = self.name.strip().casefold()
+        self.name_key = canonical_species_key(self.name)
         if kwargs.get("update_fields") is not None and "name" in kwargs["update_fields"]:
             kwargs["update_fields"] = set(kwargs["update_fields"]) | {"name_key"}
         return super().save(*args, **kwargs)
@@ -478,6 +487,17 @@ class HistoryEntry(BaseModel):
     field = models.CharField("Поле", max_length=100)
     old_value = models.TextField("Старое значение", blank=True)
     new_value = models.TextField("Новое значение", blank=True)
+    request = models.ForeignKey(
+        Request,
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="history_entries",
+        verbose_name="Заявка",
+    )
+    request_type = models.CharField(
+        "Тип заявки", max_length=20, choices=Request.Type.choices, null=True, blank=True,
+    )
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.PROTECT,

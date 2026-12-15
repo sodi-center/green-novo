@@ -144,6 +144,22 @@ class PlantModelTests(TestCase):
         self.school = School.objects.create(name="Школа №1")
         self.healthy, _, self.species, self.phenophase = make_reference()
 
+    def test_species_key_canonicalizes_yo_register_and_whitespace(self):
+        """clean/save хранят один канонический ключ без изменения display-name."""
+        species = Species(name="БЕРЁЗА \t  повислая")
+        species.clean()
+        self.assertEqual(species.name_key, "береза повислая")
+
+        species.save()
+        species.refresh_from_db()
+        self.assertEqual(species.name, "БЕРЁЗА \t  повислая")
+        self.assertEqual(species.name_key, "береза повислая")
+
+        species.name = "Клён   остролистный"
+        species.save(update_fields=["name"])
+        species.refresh_from_db()
+        self.assertEqual(species.name_key, "клен остролистный")
+
     def test_photo_requires_plant_or_project(self):
         """Фото без привязки к растению/проекту не валидно (clean)."""
         user = User.objects.create_user(username="T0009", password=PASSWORD)

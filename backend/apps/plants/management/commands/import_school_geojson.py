@@ -30,7 +30,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.accounts.models import School
-from apps.plants.models import Plant, PublicationStatus, Species, Status
+from apps.plants.models import Plant, PublicationStatus, Species, Status, canonical_species_key
 
 WEB_MERCATOR_R = 6378137.0
 
@@ -185,20 +185,19 @@ def geometry_center(geometry):
 
 def normalize_species_key(name):
     """
-    Ключ сопоставления вида: lowercase, ё≈е, без скобок и латиницы.
+    Импортный ключ сопоставления вида: очистка разметки GeoJSON, затем canonical_species_key.
 
-    Скобки удаляются как знаки препинания, но русское народное уточнение внутри
-    них сохраняется: «Акация белая (робиния)» → «акация белая робиния». Латиница
-    удаляется везде: встречаются строки вида «Клён полевой Acer campestre» и
-    «Дуб пушистый (Quercus pubescens)».
+    Базовая канонизация (края/повторные пробелы, Unicode-регистр, ё≈е) не
+    дублируется здесь и берётся из модели Species. Дальше удаляется только
+    специфичный для полевых выгрузок шум: скобки как знаки препинания (русское
+    народное уточнение внутри сохраняется), латиница, знак гибрида и пунктуация.
     """
-    value = str(name).strip().casefold().replace("ё", "е")
+    value = str(name)
     value = value.replace("(", " ").replace(")", " ")
     value = LATIN_RE.sub(" ", value)
     value = value.replace("×", " ")
     value = re.sub(r"[,;:.]+", " ", value)
-    value = SPECIES_SPACE_RE.sub(" ", value)
-    return value.strip(" -–—")
+    return canonical_species_key(value).strip(" -–—")
 
 
 def species_reverse_substring_match(needle, candidate, min_length=5):
@@ -287,9 +286,7 @@ def plausible_comment_species(candidate, allow_single_word=False):
     candidate = clean_species_candidate(candidate)
     if not candidate or len(candidate) > 80:
         return False
-    normalized = SPECIES_SPACE_RE.sub(
-        " ", candidate.casefold().replace("ё", "е")
-    ).strip()
+    normalized = canonical_species_key(candidate)
     if any(marker in normalized for marker in NON_SPECIES_COMMENT_MARKERS):
         return False
     if not allow_single_word and re.search(
@@ -622,16 +619,16 @@ class Command(BaseCommand):
 
     def resolve_species(self, species_name, layer, cache, created_species):
         """
-        Вид из справочника: синонимы, точное/нормализованное совпадение, затем создание.
+        Вид из справочника: синонимы, канонический ключ, импортный fuzzy-match, затем создание.
 
-        Нормализация (casefold, ё≈е, удаление скобок и латиницы) и обратный
-        подстрочный матч нужны для разночтений полевых выгрузок. Известные
-        ботанические синонимы разрешены только через SPECIES_SYNONYMS — таблицу
-        выше с пояснением происхождения каждой пары.
+        canonical_species_key — единственный ключ дедупликации самого справочника
+        Species (края/повторные пробелы, Unicode-регистр, ё≈е). Поверх него импорт
+        применяет только GeoJSON-специфичное сопоставление #63: явные ботанические
+        синонимы, очистку скобок/латиницы и консервативный подстрочный матч.
         """
         if not species_name:
             return None
-        exact_key = str(species_name).strip().casefold()
+        exact_key = canonical_species_key(str(species_name))
         if exact_key in cache:
             return cache[exact_key]
 
@@ -651,6 +648,16 @@ class Command(BaseCommand):
             species = Species.objects.filter(
                 name_key=exact_key, archived_at__isnull=True
             ).first()
+
+        if species is None:
+            # Защита для строк, созданных до миграции 0009: их сохранённый
+            # name_key может ещё быть старым strip/casefold без сжатия пробелов и ё→е.
+            candidates = [
+                obj
+                for obj in Species.objects.filter(archived_at__isnull=True).order_by("id")
+                if canonical_species_key(obj.name) == exact_key
+            ]
+            species = candidates[0] if candidates else None
 
         if species is None:
             species = find_species_by_normalized_key(normalized)

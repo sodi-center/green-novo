@@ -84,19 +84,24 @@ class HeatAdjustmentTests(TestCase):
     def test_heat_can_be_reapplied_after_watering_cancellation(self):
         self.schedule.next_watering_date = self.today + timedelta(days=6)
         self.schedule.save(update_fields=["next_watering_date"])
+        original_target = self.schedule.next_watering_date
         user = User.objects.create_user(username="T0001", password="test-password")
         log = mark_watered(self.plant, user)
-        target = self.schedule.next_watering_date
-        self.assertTrue(apply_heat(self.schedule.pk, target, 30))
+
+        # mark_watered пересчитывает следующую дату в своей транзакции и может
+        # пересечь границу суток UTC/Europe-Moscow — не используем stale instance.
+        self.schedule.refresh_from_db()
+        watered_cycle_target = self.schedule.next_watering_date
+        self.assertTrue(apply_heat(self.schedule.pk, watered_cycle_target, 30))
         old_adjustment = WateringScheduleAdjustment.objects.get(schedule=self.schedule)
 
         cancel_last_watering(self.plant, user, log.pk, "Ошибочная отметка")
         self.schedule.refresh_from_db()
         old_adjustment.refresh_from_db()
-        self.assertEqual(self.schedule.next_watering_date, target)
+        self.assertEqual(self.schedule.next_watering_date, original_target)
         self.assertIsNotNone(old_adjustment.reverted_at)
 
-        self.assertTrue(apply_heat(self.schedule.pk, target, 30))
+        self.assertTrue(apply_heat(self.schedule.pk, original_target, 30))
         self.schedule.refresh_from_db()
         self.assertFalse(apply_heat(self.schedule.pk, self.schedule.next_watering_date, 30))
         adjustments = WateringScheduleAdjustment.objects.filter(schedule=self.schedule)
