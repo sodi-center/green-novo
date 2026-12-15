@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { FeatureCollection, Point } from "geojson";
 import { leafOutline } from "ionicons/icons";
 import {
-  type GeoJSONSource, type MapLayerMouseEvent, type MapSourceDataEvent, type MapStyleDataEvent, LngLatBounds, type MapLibreMap, Marker, Popup,
+  type GeoJSONSource, type MapLayerMouseEvent, type MapMouseEvent, type MapSourceDataEvent, type MapStyleDataEvent, LngLatBounds, type MapLibreMap, Marker, Popup,
 } from "maplibre-gl";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -52,6 +52,7 @@ interface ClusterRuntime {
   markers: Map<number, Marker>;
   markersOnScreen: Map<number, Marker>;
   onPointClick: (event: MapLayerMouseEvent) => void;
+  onMapClick: (event: MapMouseEvent) => void;
   onEnter: () => void;
   onLeave: () => void;
   onMove: () => void;
@@ -61,6 +62,10 @@ interface ClusterRuntime {
 
 const PLANTS_SOURCE = "plants";
 const PLANTS_LAYER = "plants-points";
+// Невидимый интерактивный слой: видимая точка остаётся компактной,
+// а hit-area соответствует мобильному минимуму 44×44 CSS px.
+const PLANTS_HIT_LAYER = "plants-points-hit";
+const PLANT_HIT_RADIUS_PX = 22;
 
 /** Ключ группы статуса — тот же, что в легенде: имя + валидированный цвет. */
 function statusGroupKey(plant: Pick<PublicMapPlant, "status">): string {
@@ -121,22 +126,21 @@ function createClusterDonutElement(counts: number[], colors: string[]): HTMLElem
 }
 
 function PlantPopupCard({ properties, onOpen }: { properties: PlantPinProperties; onOpen: () => void }) {
-  return <div className="public-plant-popup">
+  // Весь попап — большая ссылка: на телефоне не нужно целиться в маленький текст.
+  return <a className="public-plant-popup" href={properties.url} onClick={(event) => { event.preventDefault(); onOpen(); }}>
     <strong>{properties.name}</strong>
     <p>{properties.species}</p>
     <p>{properties.school}</p>
     <PublicPlantStatus status={{ name: properties.statusName, color: properties.statusColor }} />
-    <a href={properties.url} onClick={(event) => { event.preventDefault(); onOpen(); }}>
-      Открыть карточку
-    </a>
-  </div>;
+    <span className="public-plant-popup-cta">Открыть карточку</span>
+  </a>;
 }
 
 export function PublicMapPage() {
   const [tileError, setTileError] = useState(false);
   const [mapVersion, setMapVersion] = useState(0);
   const [map, setMap] = useState<MapLibreMap | null>(null);
-  const popupRef = useRef<{ popup: Popup; root: Root } | null>(null);
+  const popupRef = useRef<{ popup: Popup; root: Root; url: string } | null>(null);
   // Источник/слои/маркеры живут вне React-дерева; рантайм-реестр нужен, чтобы
   // обновлять данные источника и снимать обработчики при пересоздании.
   const clusterRuntimeRef = useRef<ClusterRuntime | null>(null);
@@ -208,13 +212,15 @@ export function PublicMapPage() {
     if (clusterRuntimeRef.current?.map !== map) clusterRuntimeRef.current = null;
 
     const teardownRuntime = (runtime: ClusterRuntime) => {
-      runtime.map.off("click", PLANTS_LAYER, runtime.onPointClick);
-      runtime.map.off("mouseenter", PLANTS_LAYER, runtime.onEnter);
-      runtime.map.off("mouseleave", PLANTS_LAYER, runtime.onLeave);
+      runtime.map.off("click", PLANTS_HIT_LAYER, runtime.onPointClick);
+      runtime.map.off("click", runtime.onMapClick);
+      runtime.map.off("mouseenter", PLANTS_HIT_LAYER, runtime.onEnter);
+      runtime.map.off("mouseleave", PLANTS_HIT_LAYER, runtime.onLeave);
       runtime.map.off("move", runtime.onMove);
       runtime.map.off("moveend", runtime.onMoveEnd);
       runtime.map.off("data", runtime.onData);
       for (const marker of runtime.markers.values()) marker.remove();
+      if (runtime.map.getLayer(PLANTS_HIT_LAYER)) runtime.map.removeLayer(PLANTS_HIT_LAYER);
       if (runtime.map.getLayer(PLANTS_LAYER)) runtime.map.removeLayer(PLANTS_LAYER);
       if (runtime.map.getSource(PLANTS_SOURCE)) runtime.map.removeSource(PLANTS_SOURCE);
     };
@@ -246,6 +252,7 @@ export function PublicMapPage() {
         markers: new Map(),
         markersOnScreen: new Map(),
         onPointClick: () => undefined,
+        onMapClick: () => undefined,
         onEnter: () => { map.getCanvas().style.cursor = "pointer"; },
         onLeave: () => { map.getCanvas().style.cursor = ""; },
         onMove: () => undefined,
@@ -308,18 +315,39 @@ export function PublicMapPage() {
         const feature = event.features?.[0];
         if (!feature?.geometry || feature.geometry.type !== "Point") return;
         const properties = feature.properties as PlantPinProperties;
-        popupRef.current?.popup.remove();
+        const currentPopup = popupRef.current;
+        // Повторный тап по той же точке — короткий путь в карточку. Это важно
+        // на мобильной карте: не нужно целиться в маленькую ссылку внутри попапа.
+        if (currentPopup?.url === properties.url && currentPopup.popup.isOpen()) {
+          currentPopup.popup.remove();
+          popupRef.current = null;
+          navigate(properties.url);
+          return;
+        }
+        currentPopup?.popup.remove();
         const holder = document.createElement("div");
         // Попап живёт вне React-дерева, поэтому контент монтируем отдельным root.
         const [lng, lat] = feature.geometry.coordinates;
-        const popup = new Popup({ maxWidth: "280px" })
+        const popup = new Popup({ maxWidth: "280px", closeOnClick: false })
           .setLngLat([lng, lat])
           .setDOMContent(holder)
           .addTo(map);
         const root = createRoot(holder);
         root.render(<PlantPopupCard properties={properties} onOpen={() => { popup.remove(); navigate(properties.url); }} />);
-        popup.on("close", () => root.unmount());
-        popupRef.current = { popup, root };
+        popup.on("close", () => {
+          root.unmount();
+          if (popupRef.current?.popup === popup) popupRef.current = null;
+        });
+        popupRef.current = { popup, root, url: properties.url };
+      };
+
+      runtime.onMapClick = (event: MapMouseEvent) => {
+        const openPopup = popupRef.current;
+        if (!openPopup || !map.getLayer(PLANTS_HIT_LAYER)) return;
+        // closeOnClick у попапа выключен, чтобы повторный тап по точке не закрывал
+        // попап до нашего обработчика. Поэтому пустые места карты закрываем вручную.
+        const hitFeatures = map.queryRenderedFeatures(event.point, { layers: [PLANTS_HIT_LAYER] });
+        if (hitFeatures.length === 0) openPopup.popup.remove();
       };
 
       map.addSource(PLANTS_SOURCE, {
@@ -329,6 +357,20 @@ export function PublicMapPage() {
         clusterMaxZoom: 14,
         clusterRadius: 50,
         clusterProperties: clusterProperties as never,
+      });
+      // Hit-layer лежит под видимыми точками. Прозрачная заливка не меняет
+      // картинку, но слой остаётся доступным для hit-testing в MapLibre;
+      // radius 22 даёт интерактивную зону 44×44 px вокруг центра.
+      map.addLayer({
+        id: PLANTS_HIT_LAYER,
+        type: "circle",
+        source: PLANTS_SOURCE,
+        filter: ["!", ["has", "point_count"]],
+        paint: {
+          "circle-radius": PLANT_HIT_RADIUS_PX,
+          "circle-color": ["get", "color"],
+          "circle-opacity": 0,
+        },
       });
       map.addLayer({
         id: PLANTS_LAYER,
@@ -345,9 +387,10 @@ export function PublicMapPage() {
         },
       });
 
-      map.on("click", PLANTS_LAYER, runtime.onPointClick);
-      map.on("mouseenter", PLANTS_LAYER, runtime.onEnter);
-      map.on("mouseleave", PLANTS_LAYER, runtime.onLeave);
+      map.on("click", PLANTS_HIT_LAYER, runtime.onPointClick);
+      map.on("click", runtime.onMapClick);
+      map.on("mouseenter", PLANTS_HIT_LAYER, runtime.onEnter);
+      map.on("mouseleave", PLANTS_HIT_LAYER, runtime.onLeave);
       map.on("move", runtime.onMove);
       map.on("moveend", runtime.onMoveEnd);
       map.on("data", runtime.onData);
@@ -374,7 +417,7 @@ export function PublicMapPage() {
     <IonContent className="ion-padding">
       <div className="public-map-page">
         <h1>Растения Новороссийска</h1>
-        <p>Открытая карта растений школ. Нажмите на метку, чтобы узнать больше. Вход не нужен.</p>
+        <p>Открытая карта растений школ. Нажмите на метку для краткого описания, повторное нажатие откроет карточку. Вход не нужен.</p>
         {query.isPending && <div role="status"><IonSpinner name="crescent" /> Загрузка карты…</div>}
         {query.isError && <PublicPlantError error={query.error} retry={() => void query.refetch()} />}
         {!query.isError && query.data && <>
