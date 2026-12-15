@@ -33,6 +33,7 @@ export function DiaryEntryCard({ entry, footer }: { entry: DiaryEntry; footer?: 
           </p>
         )}
         {entry.fertilizer_name && <p className="diary-meta">Удобрение: {entry.fertilizer_name}</p>}
+        {entry.phenophase_name && <p className="diary-meta">Новая фенофаза: {entry.phenophase_name}</p>}
         {entry.comment && <p className="diary-comment">{entry.comment}</p>}
         
         {entry.photos?.length > 0 && (

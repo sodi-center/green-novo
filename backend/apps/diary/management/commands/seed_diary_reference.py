@@ -1,10 +1,10 @@
 from django.core.management.base import BaseCommand
 
-from apps.diary.models import CareType, Fertilizer, Phenophase
+from apps.diary.models import CareType, Fertilizer
 
 
 class Command(BaseCommand):
-    help = 'Заполняет справочники дневника (уход, фенофазы, удобрения)'
+    help = 'Заполняет справочники дневника (типы ухода и удобрения)'
 
     def handle(self, *args, **options):
         # Типы ухода
@@ -14,18 +14,14 @@ class Command(BaseCommand):
             if created:
                 self.stdout.write(f'Добавлен тип ухода: {name}')
 
-        # Фенофазы
-        phenophases = ["Всходы", "Рост", "Цветение", "Плодоношение", "Покой"]
-        for name in phenophases:
-            obj, created = Phenophase.objects.get_or_create(name=name)
-            if created:
-                self.stdout.write(f'Добавлена фенофаза: {name}')
-
         # Удобрения
         fertilizers = ["Азофоска", "Биогумус", "Компост"]
         for name in fertilizers:
             obj, created = Fertilizer.objects.get_or_create(name=name)
             if created:
                 self.stdout.write(f'Добавлено удобрение: {name}')
+
+        # Фенофазы дневника не сеются: они берутся из справочника
+        # «Паспортизации» (seed_plants_reference).
 
         self.stdout.write(self.style.SUCCESS('Справочники Дневника успешно заполнены!'))

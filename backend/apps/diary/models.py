@@ -30,18 +30,6 @@ class Fertilizer(BaseModel):
         return self.name
 
 
-class Phenophase(BaseModel):
-    """Справочник фенофаз (например, «Цветение», «Прорастание»)."""
-    name = models.CharField(max_length=255, verbose_name="Название фенофазы")
-
-    class Meta:
-        verbose_name = "Фенофаза"
-        verbose_name_plural = "Фенофазы"
-
-    def __str__(self) -> str:
-        return self.name
-
-
 class DiaryEntry(BaseModel):
     """Запись дневника наблюдений за растением."""
 
@@ -87,8 +75,10 @@ class DiaryEntry(BaseModel):
         blank=True,
         verbose_name="Удобрение"
     )
+    # Ссылка на контрактный справочник фенофаз «Паспортизации»
+    # (docs/diary/02-data-model.md: собственных копий фенофаз дневник не ведёт)
     phenophase = models.ForeignKey(
-        Phenophase,
+        'plants.Phenophase',
         on_delete=models.SET_NULL,
         null=True,
         blank=True,

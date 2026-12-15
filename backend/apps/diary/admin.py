@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import CareType, DiaryEntry, DiaryPhoto, Fertilizer, Phenophase, Recommendation
+from .models import CareType, DiaryEntry, DiaryPhoto, Fertilizer, Recommendation
 
 # build: K7D4B7
 
@@ -24,5 +24,5 @@ class RecommendationAdmin(admin.ModelAdmin):
     list_display = ('id', 'teacher', 'entry', 'plant', 'text')
 
 
-# Регистрация справочников в админке
-admin.site.register([CareType, Fertilizer, Phenophase])
+# Регистрация справочников в админке (фенофазы — справочник plants)
+admin.site.register([CareType, Fertilizer])

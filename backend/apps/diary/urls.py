@@ -6,7 +6,6 @@ from .views import (
     DiaryEntryViewSet,
     DiaryPhotoUploadView,
     FertilizerViewSet,
-    PhenophaseViewSet,
     RecommendationViewSet,
 )
 
@@ -17,7 +16,7 @@ router.register("entries", DiaryEntryViewSet, basename="diary-entries")
 router.register("recommendations", RecommendationViewSet, basename="diary-recommendations")
 router.register("care-types", CareTypeViewSet, basename="care-types")
 router.register("fertilizers", FertilizerViewSet, basename="fertilizers")
-router.register("phenophases", PhenophaseViewSet, basename="phenophases")
+# Фенофазы берём из справочника «Паспортизации»: GET /api/v1/plants/phenophases/.
 
 urlpatterns = [
     # Отдельный эндпоинт для загрузки фото (не через роутер, так как это APIView)
