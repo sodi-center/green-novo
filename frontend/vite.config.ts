@@ -38,6 +38,30 @@ export default defineConfig(({ mode }) => {
         // main-чанк с maplibre-gl (~2.7 МБ) больше дефолтного лимита precache 2 MiB.
         workbox: {
           maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
+          // Дефолтный navigateFallback отдаёт precached index.html offline-first
+          // даже при доступной сети: клиенты остаются на HTML прошлого билда.
+          navigateFallback: null,
+          // Иначе навигация на "/" матчилась бы в precached index.html раньше
+          // runtime-маршрута ниже.
+          directoryIndex: null,
+          runtimeCaching: [
+            {
+              urlPattern: ({ request, url }) =>
+                request.mode === "navigate" &&
+                !/^\/(api|admin|static|media)(\/|$)/.test(url.pathname),
+              handler: "NetworkFirst",
+              options: {
+                cacheName: "spa-navigations",
+                networkTimeoutSeconds: 3,
+                expiration: {
+                  maxEntries: 20,
+                },
+                precacheFallback: {
+                  fallbackURL: "index.html",
+                },
+              },
+            },
+          ],
         }
       })
     ],
