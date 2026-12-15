@@ -10,15 +10,20 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [
-      react(), 
+      react(),
       tailwindcss(),
       // <-- Настраиваем PWA через плагин
       VitePWA({
         registerType: 'autoUpdate',
+        // Service Worker в dev-режиме не нужен: он кэширует модули и мешает HMR.
+        devOptions: {
+          enabled: false
+        },
         includeAssets: ['favicon.png', 'apple-touch-icon.png'], // Файлы из папки public
         manifest: {
-          short_name: "Дневник",
-          name: "Дневник наблюдений",
+          // Название — по docs/06-brandbook.md.
+          short_name: "Укоренись",
+          name: "Укоренись в Новороссийске",
           icons: [
             {
               src: "/logo-circle.png",

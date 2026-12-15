@@ -6,10 +6,11 @@ import {
   IonNote,
   IonPage,
   IonSpinner,
+  useIonRouter,
 } from "@ionic/react";
 import { isAxiosError } from "axios";
-import { useState, type FormEvent } from "react";
-import { Navigate, useSearchParams } from "react-router-dom";
+import { useEffect, useState, type FormEvent } from "react";
+import { useSearchParams } from "react-router-dom";
 
 import { BrandMark } from "../../../shared/components/BrandMark";
 import { useAuthStore } from "../../../shared/stores/auth";
@@ -57,6 +58,7 @@ function loginErrorText(error: unknown): string {
 export function LoginPage() {
   const login = useAuthStore((state) => state.login);
   const status = useAuthStore((state) => state.status);
+  const router = useIonRouter();
 
   const [searchParams] = useSearchParams();
   const next = searchParams.get("next");
@@ -67,7 +69,13 @@ export function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  if (status === "authed") return <Navigate to={target} replace />;
+  // Переход после входа — через роутер Ionic: <Navigate /> монтирует кабинет
+  // поверх стека Ionic, и вкладки не переключаются до перезагрузки.
+  useEffect(() => {
+    if (status === "authed") {
+      router.push(target, "forward", "replace");
+    }
+  }, [status, target, router]);
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();

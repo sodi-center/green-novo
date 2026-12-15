@@ -12,13 +12,12 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import CareType, DiaryEntry, Fertilizer, Phenophase, Recommendation
+from .models import CareType, DiaryEntry, Fertilizer, Recommendation
 from .serializers import (
     CareTypeSerializer,
     DiaryEntryListSerializer,
     DiaryEntrySerializer,
     FertilizerSerializer,
-    PhenophaseSerializer,
     RecommendationSerializer,
 )
 
@@ -143,10 +142,4 @@ class CareTypeViewSet(viewsets.ReadOnlyModelViewSet):
 class FertilizerViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = Fertilizer.objects.all()
     serializer_class = FertilizerSerializer
-    permission_classes = [IsAuthenticated]
-
-
-class PhenophaseViewSet(viewsets.ReadOnlyModelViewSet):
-    queryset = Phenophase.objects.all()
-    serializer_class = PhenophaseSerializer
     permission_classes = [IsAuthenticated]

@@ -73,6 +73,7 @@ jobs:
           export DJANGO_SETTINGS_MODULE=config.settings.prod
           .venv/bin/python manage.py migrate --noinput
           .venv/bin/python manage.py seed_plants_reference
+          .venv/bin/python manage.py seed_diary_reference
           .venv/bin/python manage.py collectstatic --noinput --clear
           # root-деплой создаёт root-файлы, а сервис работает под DEPLOY_OWNER —
           # вернуть владение (иначе gunicorn не сможет писать в SQLite)
