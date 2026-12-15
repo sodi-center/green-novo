@@ -14,15 +14,18 @@ from .weather import WeatherError, forecast, heat_interval
 
 
 def response_data():
+    # 10 суток, как отдаёт Open-Meteo с past_days=5 и forecast_days=5
+    # (включая сегодня): 5 прошедших + 5 с сегодняшнего; forecast()
+    # возвращает только today+1..today+3.
     today = datetime.now(ZoneInfo("Europe/Moscow")).date()
     return {
         "daily": {
-            "time": [(today + timedelta(days=i)).isoformat() for i in range(5)],
-            "weather_code": [0, 1, 2, 3, 0],
-            "temperature_2m_min": [1, 2, 3, 4, 5],
-            "temperature_2m_max": [10, 11, 12, 13, 14],
-            "temperature_2m_mean": [5, 6, 7, 8, 9],
-            "precipitation_sum": [0, 0.2, 1.5, 0, 0],
+            "time": [(today + timedelta(days=i)).isoformat() for i in range(-5, 5)],
+            "weather_code": [0, 1, 2, 3, 0, 1, 2, 3, 0, 1],
+            "temperature_2m_min": [-1, 0, 1, 2, 3, 1, 2, 3, 4, 5],
+            "temperature_2m_max": [10, 11, 12, 13, 14, 12, 13, 14, 15, 16],
+            "temperature_2m_mean": [5, 6, 7, 8, 9, 7, 8, 9, 10, 11],
+            "precipitation_sum": [0, 0.2, 1.5, 0, 0, 0.1, 0.3, 2.0, 0, 0],
         }
     }
 
@@ -41,17 +44,20 @@ class ForecastTests(SimpleTestCase):
                 heat_interval(days, 25)
 
     @patch("apps.watering.weather.urlopen")
-    def test_three_days_after_today(self, request):
+    def test_full_window_returned(self, request):
         data = response_data()
         request.return_value = self.response(data)
         result = forecast(44.72, 37.77)
-        self.assertEqual([day.date.isoformat() for day in result], data["daily"]["time"][1:4])
-        self.assertEqual(result[0].temperature_max, 11)
-        self.assertEqual(result[0].temperature_mean, 6)
-        self.assertEqual(result[1].precipitation_mm, 1.5)
+        # Всё окно: 5 прошедших суток, сегодня и 4 будущих — по порядку дат.
+        self.assertEqual([day.date.isoformat() for day in result], data["daily"]["time"])
+        self.assertEqual(result[0].temperature_mean, 5)
+        self.assertEqual(result[5].temperature_max, 12)
+        self.assertEqual(result[6].temperature_max, 13)
         params = parse_qs(urlparse(request.call_args.args[0]).query)
         self.assertEqual(params["timezone"], ["Europe/Moscow"])
         self.assertEqual(params["latitude"], ["44.72"])
+        self.assertEqual(params["past_days"], ["5"])
+        self.assertEqual(params["forecast_days"], ["5"])
         self.assertEqual(request.call_args.kwargs["timeout"], 10)
 
     @patch("apps.watering.weather.urlopen", side_effect=URLError("offline"))

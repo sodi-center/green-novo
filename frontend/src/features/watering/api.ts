@@ -24,13 +24,16 @@ export interface WateringScheduleResponse {
 export interface WateringLogResponse {
   id: number;
   plant: number | null;
-  schedule: number;
+  schedule: number | null;
   watered_by: number;
   watered_at: string;
   scheduled_next_date: string | null;
   planned_water_amount_ml: number | null;
   interval_days_at_watering: number | null;
   status: "normal" | "overdue";
+  cancelled_at: string | null;
+  cancelled_by: number | null;
+  cancellation_reason: string;
   created_at: string;
 }
 
@@ -90,6 +93,13 @@ export async function fetchAllWateringLogs(plantId: number, signal?: AbortSignal
 // Сервер проверяет права, готовую норму и запрет повторного полива.
 export async function markPlantWatered(plantId: number): Promise<WateringLogResponse> {
   const { data } = await api.post<WateringLogResponse>(`/watering/plants/${plantId}/water/`);
+  return data;
+}
+
+export async function cancelWatering(plantId: number, logId: number, reason: string): Promise<WateringLogResponse> {
+  const { data } = await api.post<WateringLogResponse>(`/watering/plants/${plantId}/cancel-watering/`, {
+    log_id: logId, reason,
+  });
   return data;
 }
 

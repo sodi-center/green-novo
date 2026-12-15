@@ -46,13 +46,24 @@ class ScheduleCreateSerializer(serializers.Serializer):
     notes = serializers.CharField(required=False, allow_blank=True)
 
 
+class WateringCancelSerializer(serializers.Serializer):
+    log_id = serializers.IntegerField(min_value=1)
+    reason = serializers.CharField(allow_blank=False, trim_whitespace=True, max_length=2000)
+
+
 class WateringLogSerializer(serializers.ModelSerializer):
-    plant = serializers.IntegerField(source="schedule.plant_id", read_only=True)
+    plant = serializers.SerializerMethodField()
+
+    def get_plant(self, log):
+        return log.plant_id if log.plant_id is not None else (
+            log.schedule.plant_id if log.schedule else None
+        )
 
     class Meta:
         model = WateringLog
         fields = [
             "id", "plant", "schedule", "watered_by", "watered_at", "scheduled_next_date",
             "planned_water_amount_ml", "interval_days_at_watering", "status", "created_at",
+            "cancelled_at", "cancelled_by", "cancellation_reason",
         ]
         read_only_fields = fields

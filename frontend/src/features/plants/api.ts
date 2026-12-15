@@ -72,6 +72,19 @@ export function fetchPlantHistory(id: number, includeArchived: boolean, page: nu
   }).then(({ data }) => data);
 }
 
+// История отдаётся от новых записей к старым, поэтому первая найденная
+// moderation_reason — причина последнего отклонения. После возврата в черновики
+// ученик правит карточку и запись уходит вниз, поэтому смотрим несколько страниц.
+export async function fetchLatestModerationReason(id: number, includeArchived: boolean, signal?: AbortSignal): Promise<string | null> {
+  for (let page = 1; page <= 5; page += 1) {
+    const data = await fetchPlantHistory(id, includeArchived, page, signal);
+    const entry = data.results.find((item) => item.field === "moderation_reason");
+    if (entry) return entry.new_value;
+    if (!data.next) return null;
+  }
+  return null;
+}
+
 export async function fetchReferences(signal?: AbortSignal) {
   const [species, statuses, phenophases] = await Promise.all([
     fetchAll<PlantSpecies>("/plants/species/", {}, signal),
@@ -94,6 +107,14 @@ export function fetchPlantRequests(mine: boolean, status?: PlantRequestStatus, s
   }, signal);
 }
 
+/** Лёгкий count без выкачивания всего списка — нужен для выбора стартовой вкладки. */
+export async function fetchPlantRequestsCount(mine: boolean, signal?: AbortSignal): Promise<number> {
+  const { data } = await api.get<Paginated<PlantRequest>>("/plants/requests/", {
+    params: { page_size: 1, ...(mine ? { mine: 1 } : {}) }, signal,
+  });
+  return data.count;
+}
+
 export async function createPlantRequest(payload: PlantRequestWrite): Promise<PlantRequest> {
   const body = new FormData();
   body.append("type", payload.type);
@@ -105,9 +126,20 @@ export async function createPlantRequest(payload: PlantRequestWrite): Promise<Pl
   return data;
 }
 
-export async function decidePlantRequest(id: number, decision: "approve" | "reject", speciesId?: number): Promise<PlantRequest> {
-  const { data } = await api.post<PlantRequest>(`/plants/requests/${id}/${decision}/`,
-    decision === "approve" && speciesId !== undefined ? { species_id: speciesId } : {});
+export interface PlantRequestDecision {
+  speciesId?: number;
+  reason?: string;
+}
+
+export async function decidePlantRequest(
+  id: number, decision: "approve" | "reject", options: PlantRequestDecision = {},
+): Promise<PlantRequest> {
+  const reason = options.reason?.trim();
+  const body: { species_id?: number; reason?: string } = {};
+  if (decision === "approve" && options.speciesId !== undefined) body.species_id = options.speciesId;
+  if (decision === "reject") body.reason = reason ?? "";
+  else if (reason) body.reason = reason;
+  const { data } = await api.post<PlantRequest>(`/plants/requests/${id}/${decision}/`, body);
   return data;
 }
 
@@ -119,7 +151,8 @@ export async function actOnPlant(id: number, action: PlantAction, rejection?: { 
 }
 
 const fieldLabels: Record<string, string> = {
-  name: "Название", species_id: "Вид", status_id: "Состояние", phenophase_id: "Фенофаза",
+  name: "Название", responsible_user_id: "Ответственный ученик",
+  species_id: "Вид", status_id: "Состояние", phenophase_id: "Фенофаза",
   place_description: "Описание места", planting_date: "Дата посадки", last_pruning_at: "Дата кронирования",
   latitude: "Широта", longitude: "Долгота", soil_type: "Тип почвы",
   soil_moisture_target_percent: "Целевая влажность", reason: "Причина", comment: "Комментарий",
@@ -129,8 +162,26 @@ const fieldLabels: Record<string, string> = {
   file: "Фотография", taken_at: "Дата съёмки", has_children: "Дети на фотографии", consent: "Согласие",
 };
 
+const notFoundLabels: Record<string, string> = {
+  plant: "Растение с таким номером не найдено",
+  photo: "Фотография не найдена",
+  request: "Заявка не найдена",
+  species: "Вид растения не найден",
+  status: "Статус растения не найден",
+  phenophase: "Фенофаза не найдена",
+  project: "Проект не найден",
+};
+
+function humanizeErrorMessage(message: string): string {
+  const russian = /^Не нашлось\s+(.+?),\s*подходящих под запрос\.?$/.exec(message.trim());
+  const english = /^No\s+(.+?)\s+matches the given query\.?$/.exec(message.trim());
+  const model = (russian?.[1] ?? english?.[1])?.toLowerCase();
+  if (!model) return message;
+  return notFoundLabels[model] ?? "Запрашиваемые данные не найдены";
+}
+
 function errorText(value: unknown): string {
-  if (typeof value === "string") return value;
+  if (typeof value === "string") return humanizeErrorMessage(value);
   if (Array.isArray(value)) return value.map(errorText).join(" ");
   if (value && typeof value === "object") {
     return Object.entries(value).map(([key, detail]) => {

@@ -40,7 +40,7 @@ def heat_interval(interval_days: int, temperature_mean: float) -> int:
 def forecast(
     latitude: float, longitude: float, *, timezone_name: str = "Europe/Moscow"
 ) -> list[WeatherDay]:
-    """Три дня начиная с завтрашнего, в указанном часовом поясе."""
+    """Окно из 10 суток (5 прошедших, сегодня и 4 будущих) в указанном часовом поясе."""
     if not (math.isfinite(latitude) and -90 <= latitude <= 90):
         raise WeatherError("Некорректная широта растения.")
     if not (math.isfinite(longitude) and -180 <= longitude <= 180):
@@ -56,6 +56,10 @@ def forecast(
         "longitude": longitude,
         "timezone": timezone_name,
         "forecast_days": 5,
+        # 5 прошедших суток идут в ответе перед прогнозными. forecast_days
+        # у Open-Meteo включает сегодня, поэтому колонка — 10 значений
+        # (5 прошлых + 5 с сегодняшнего), см. проверку ниже.
+        "past_days": 5,
         "daily": (
             "weather_code,temperature_2m_min,temperature_2m_max,"
             "temperature_2m_mean,precipitation_sum"
@@ -74,7 +78,8 @@ def forecast(
             "temperature_2m_mean", "precipitation_sum",
         )
         columns = [daily[key] for key in keys]
-        if any(not isinstance(column, list) or len(column) != 5 for column in columns):
+        # past_days=5 и forecast_days=5 (включая сегодня) = 10 значений в колонке.
+        if any(not isinstance(column, list) or len(column) != 10 for column in columns):
             raise ValueError("invalid forecast columns")
         result = []
         for day, code, minimum, maximum, mean, rain in zip(*columns, strict=True):
@@ -89,6 +94,8 @@ def forecast(
         by_date = {entry.date: entry for entry in result}
         if len(by_date) != len(result):
             raise ValueError("duplicate dates")
-        return [by_date[today + timedelta(days=offset)] for offset in range(1, 4)]
+        # Отдаём всё окно целиком: 5 прошедших суток, сегодня и 4 будущих —
+        # его сохраняет sync_weather; день для корректировки жары ищется по дате.
+        return [by_date[today + timedelta(days=offset)] for offset in range(-5, 5)]
     except (KeyError, TypeError, ValueError, OverflowError) as exc:
         raise WeatherError("Сервис погоды вернул неполный прогноз.") from exc

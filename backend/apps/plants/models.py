@@ -14,6 +14,8 @@ use_weather_forecast, is_outdoor.
 переезжает в accounts вместе с расширением School (решение владельца
 от 07.12.2026).
 """
+import re
+
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator, RegexValidator
@@ -25,6 +27,13 @@ hex_color_validator = RegexValidator(
     regex=r"^#[0-9a-fA-F]{6}$",
     message="Цвет задаётся в формате #rrggbb (например, #4caf50).",
 )
+
+_SPECIES_WHITESPACE_RE = re.compile(r"\s+")
+
+
+def canonical_species_key(name: str) -> str:
+    """Ключ дедупликации вида: края/повторные пробелы, Unicode-регистр и ё≈е."""
+    return _SPECIES_WHITESPACE_RE.sub(" ", name.strip().casefold()).replace("ё", "е")
 
 
 class PublicationStatus(models.TextChoices):
@@ -78,10 +87,10 @@ class Species(BaseModel):
 
     def clean(self):
         super().clean()
-        self.name_key = self.name.strip().casefold()
+        self.name_key = canonical_species_key(self.name)
 
     def save(self, *args, **kwargs):
-        self.name_key = self.name.strip().casefold()
+        self.name_key = canonical_species_key(self.name)
         if kwargs.get("update_fields") is not None and "name" in kwargs["update_fields"]:
             kwargs["update_fields"] = set(kwargs["update_fields"]) | {"name_key"}
         return super().save(*args, **kwargs)
@@ -179,9 +188,8 @@ class Plant(BaseModel):
       - школа подставляется из профиля автора при создании и не меняется;
       - вид — только из справочника Species; NULL = вид не подтверждён,
         переход NULL → значение выполняется через одобрение заявки;
-      - last_watering_at / last_fertilizing_at — read-only проекции из
-        WateringLog (watering) и записей дневника (diary), вручную и через
-        API не редактируются;
+      - last_watering_at / last_pruning_at / last_fertilizing_at — read-only
+        проекции из журналов ухода, вручную и через API не редактируются;
       - записи не удаляются физически — архивирование archive()/restore().
     """
 
@@ -223,9 +231,8 @@ class Plant(BaseModel):
     )
     # Ответственный ученик — привязка карточки к конкретному ученику
     # (требование владельца продукта от 08.12.2026). NULL: привязка
-    # опциональна и делается после создания карточки.
-    # TODO(plants): валидация «ученик состоит в классе той же школы» —
-    # отдельная задача следующих PR.
+    # опциональна. API проверяет, что новое назначение — активный ученик
+    # действующего класса той же школы.
     responsible_user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         null=True,
@@ -381,6 +388,22 @@ class Request(BaseModel):
         verbose_name="Новое растение",
     )
     proposed_species = models.CharField("Предложенный вид", max_length=200, blank=True)
+    group_and_form = models.CharField(
+        "Группа и форма предложенного вида", max_length=200, blank=True,
+    )
+    watering_interval_days = models.PositiveIntegerField(
+        "Интервал полива, дней",
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1)],
+    )
+    watering_norm_ml = models.PositiveIntegerField(
+        "Норма полива, мл",
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1)],
+        help_text="Объём воды на один полив",
+    )
     photo_file = models.ImageField("Файл фото", upload_to="plants/requests/", blank=True)
     problem_description = models.TextField("Описание проблемы")
     author = models.ForeignKey(
@@ -401,6 +424,9 @@ class Request(BaseModel):
         "Статус", max_length=20, choices=Status.choices, default=Status.PENDING
     )
     resolved_at = models.DateTimeField("Дата решения", null=True, blank=True)
+    decision_reason = models.CharField(
+        "Причина решения", max_length=500, blank=True, default="",
+    )
 
     class Meta:
         ordering = ["-created_at"]
@@ -461,6 +487,17 @@ class HistoryEntry(BaseModel):
     field = models.CharField("Поле", max_length=100)
     old_value = models.TextField("Старое значение", blank=True)
     new_value = models.TextField("Новое значение", blank=True)
+    request = models.ForeignKey(
+        Request,
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="history_entries",
+        verbose_name="Заявка",
+    )
+    request_type = models.CharField(
+        "Тип заявки", max_length=20, choices=Request.Type.choices, null=True, blank=True,
+    )
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.PROTECT,

@@ -3,9 +3,11 @@ import {
   IonNote, IonSpinner, IonTitle, IonToolbar,
 } from "@ionic/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { imagesOutline } from "ionicons/icons";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import type { Plant, PlantPhoto } from "../../shared/api/types";
+import { EmptyState } from "../../shared/components/EmptyState";
 import { useAuthStore } from "../../shared/stores/auth";
 import { fetchPlantPhotoContent, uploadPlantPhoto, type PlantPhotoUpload } from "./api";
 import { formatDate, PlantError } from "./presentation";
@@ -156,6 +158,8 @@ function PhotoUploadForm({ plantId, userId, count }: { plantId: number; userId: 
 
 export function PhotoGallery({ plant }: { plant: Plant }) {
   const user = useAuthStore((state) => state.user);
+  const staff = user?.role === "teacher" || user?.role === "admin";
+  const canUpload = !!user && (staff || plant.publication_status === "draft");
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const photos = (plant.photos ?? []).filter((photo) => !photo.archived_at).sort((a, b) =>
     new Date(b.taken_at ?? b.created_at).getTime() - new Date(a.taken_at ?? a.created_at).getTime() || b.id - a.id,
@@ -163,9 +167,13 @@ export function PhotoGallery({ plant }: { plant: Plant }) {
   const selected = photos.find((photo) => photo.id === selectedId);
 
   return (
-    <section className="ion-padding" aria-label="Фотографии растения">
+    <section className="py-2" aria-label="Фотографии растения">
       <h2>Фотографии ({photos.length}/{PHOTO_LIMIT})</h2>
-      {photos.length === 0 && <p><IonNote>Фотографий пока нет.</IonNote></p>}
+      {photos.length === 0 && (
+        <EmptyState compact icon={imagesOutline} title="Фотографий пока нет">
+          <p>{canUpload ? "Фотографий ещё нет. Добавьте первую фотографию растения ниже." : "Фотографий ещё нет. Когда их добавит ответственный, они появятся здесь."}</p>
+        </EmptyState>
+      )}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(140px, 1fr))", gap: 16 }}>
         {user && photos.map((photo) => <figure key={`${user.id}:${photo.id}`} style={{ margin: 0 }}>
           <PhotoImage photo={photo} userId={user.id} thumbnail onOpen={() => setSelectedId(photo.id)} />
@@ -174,7 +182,9 @@ export function PhotoGallery({ plant }: { plant: Plant }) {
       </div>
       {plant.archived_at
         ? <p><IonNote>Растение в архиве. Просмотр и загрузка фотографий недоступны.</IonNote></p>
-        : user && <PhotoUploadForm key={`${user.id}:${plant.id}`} plantId={plant.id} userId={user.id} count={photos.length} />}
+        : canUpload && user
+          ? <PhotoUploadForm key={`${user.id}:${plant.id}`} plantId={plant.id} userId={user.id} count={photos.length} />
+          : <p><IonNote>Фотографии можно добавлять к черновику. После отправки на модерацию это делает учитель или администратор.</IonNote></p>}
       <IonModal isOpen={!!selected && !!user} onDidDismiss={() => setSelectedId(null)}>
         <IonHeader><IonToolbar>
           <IonTitle>Фотография растения</IonTitle>

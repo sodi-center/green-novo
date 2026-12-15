@@ -20,6 +20,7 @@ export function PublicPlantPage() {
   });
   useIonViewWillEnter(() => { if (validId) void query.refetch(); }, [validId, query.refetch]);
   const plant = query.data;
+  const mainPhoto = plant?.photos[0];
 
   return <IonPage>
     <IonHeader>
@@ -28,8 +29,8 @@ export function PublicPlantPage() {
         <IonButtons slot="end"><IonButton routerLink="/map" routerDirection="back">На карту</IonButton></IonButtons>
       </IonToolbar>
     </IonHeader>
-    <IonContent>
-      <div className="public-plant-detail ion-padding">
+    <IonContent className="ion-padding">
+      <div className="public-plant-detail">
         {!validId && <p role="alert">Растение не найдено или недоступно для публикации.</p>}
         {validId && query.isPending && <div role="status"><IonSpinner name="crescent" /> Загрузка растения…</div>}
         {query.isError && <PublicPlantError error={query.error} retry={() => void query.refetch()} />}
@@ -37,6 +38,14 @@ export function PublicPlantPage() {
           <p className="public-plant-caption">Публичная карточка</p>
           <h1>{plant.name}</h1>
           <PublicPlantStatus status={plant.status} />
+          {mainPhoto
+            ? <figure className="public-plant-photo">
+              <img src={mainPhoto.thumbnail} alt={`Фотография растения «${plant.name}»`} loading="lazy" />
+            </figure>
+            : <div className="public-plant-photo-empty">
+              <strong>Фотографий пока нет</strong>
+              <p>Карточка опубликована, но снимки этого растения ещё не добавлены.</p>
+            </div>}
           <dl>
             <dt>Вид</dt><dd>{plant.species?.name ?? "Вид не подтверждён"}</dd>
             <dt>Школа</dt><dd>{plant.school.name}</dd>

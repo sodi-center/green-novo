@@ -60,6 +60,8 @@ class RequestAdmin(admin.ModelAdmin):
 
 @admin.register(HistoryEntry)
 class HistoryEntryAdmin(admin.ModelAdmin):
-    list_display = ("object_type", "object_id", "field", "user", "created_at")
-    list_filter = ("object_type",)
-    raw_id_fields = ["user"]
+    list_display = (
+        "object_type", "object_id", "field", "request", "request_type", "user", "created_at",
+    )
+    list_filter = ("object_type", "request_type")
+    raw_id_fields = ["request", "user"]

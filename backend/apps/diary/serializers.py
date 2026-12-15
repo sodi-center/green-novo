@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from .models import CareType, DiaryEntry, DiaryPhoto, Fertilizer, Phenophase, Recommendation
+from .models import CareType, DiaryEntry, DiaryPhoto, Fertilizer, Recommendation
 
 # build: K7D4B7
 
@@ -14,12 +14,6 @@ class CareTypeSerializer(serializers.ModelSerializer):
 class FertilizerSerializer(serializers.ModelSerializer):
     class Meta:
         model = Fertilizer
-        fields = ['id', 'name']
-
-
-class PhenophaseSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = Phenophase
         fields = ['id', 'name']
 
 
@@ -47,12 +41,13 @@ class DiaryEntrySerializer(serializers.ModelSerializer):
     # Удобные для фронтенда названия связанных объектов
     plant_name = serializers.CharField(source='plant.name', read_only=True)
     fertilizer_name = serializers.CharField(source='fertilizer.name', read_only=True)
+    phenophase_name = serializers.CharField(source='phenophase.name', read_only=True)
 
     class Meta:
         model = DiaryEntry
         fields = [
             'id', 'plant', 'plant_name', 'author_student', 'entry_kind',
-            'care_type', 'fertilizer', 'fertilizer_name', 'phenophase',
+            'care_type', 'fertilizer', 'fertilizer_name', 'phenophase', 'phenophase_name',
             'event_date', 'height_cm', 'age_months', 'comment',
             'has_problem', 'problem_type', 'archived_at',
             'created_at', 'updated_at', 'photos', 'recommendations'
@@ -99,6 +94,7 @@ class DiaryEntryListSerializer(serializers.ModelSerializer):
     """Облегченный сериализатор для ленты (чтобы не грузить лишнее)."""
     plant_name = serializers.CharField(source='plant.name', read_only=True)
     fertilizer_name = serializers.CharField(source='fertilizer.name', read_only=True)
+    phenophase_name = serializers.CharField(source='phenophase.name', read_only=True)
     recommendations = RecommendationSerializer(many=True, read_only=True)
     photos = DiaryPhotoSerializer(many=True, read_only=True)
 
@@ -107,5 +103,5 @@ class DiaryEntryListSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'plant', 'plant_name', 'entry_kind', 'event_date',
             'comment', 'has_problem', 'problem_type', 'height_cm',
-            'fertilizer_name', 'recommendations', 'photos'
+            'fertilizer_name', 'phenophase_name', 'recommendations', 'photos'
         ]

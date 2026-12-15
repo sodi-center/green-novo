@@ -21,7 +21,7 @@ from apps.accounts.models import (
 from core.models import BaseModel
 
 from .models import HistoryEntry, Phenophase, Photo, Plant, PublicationStatus, Species
-from .tests import make_plant, make_reference
+from .tests import expired_auth_headers, make_plant, make_reference
 
 
 class PlantModerationApiTests(APITestCase):
@@ -289,6 +289,22 @@ class PlantModerationApiTests(APITestCase):
                     response = self.client.get(self._url(hidden), {"public": "1"})
                     self.assertEqual(response.status_code, http_status.HTTP_404_NOT_FOUND)
 
+    def test_expired_jwt_does_not_break_public_plant_reads(self):
+        """Просроченный access JWT не превращает публичные карточки в 401."""
+        headers = expired_auth_headers(self.teacher)
+        response = self.client.get(reverse("plants-list"), {"public": "1"}, **headers)
+        self.assertEqual(response.status_code, http_status.HTTP_200_OK)
+        self.assertIn(self.published.pk, {item["id"] for item in response.data["results"]})
+
+        response = self.client.get(self._url(self.published), {"public": "1"}, **headers)
+        self.assertEqual(response.status_code, http_status.HTTP_200_OK)
+        self.assertEqual(response.data["id"], self.published.pk)
+        self._assert_safe_public(response.data)
+
+        # На закрытых эндпоинтах просроченный токен по-прежнему не даёт доступ.
+        response = self.client.get(self._url(self.published, "history"), **headers)
+        self.assertEqual(response.status_code, http_status.HTTP_401_UNAUTHORIZED)
+
     def test_published_records_do_not_expand_authenticated_default_scope(self):
         """Публикация чужого растения не расширяет обычную школьную выдачу авторизованного."""
         for user in (self.teacher, self.student):
@@ -311,6 +327,48 @@ class PlantModerationApiTests(APITestCase):
         )
         response = self.client.get(self._url(self.foreign_published))
         self.assertEqual(response.status_code, http_status.HTTP_200_OK)
+
+    def test_pending_and_published_plants_can_be_updated_only_by_moderator(self):
+        """Ученик правит только draft; pending/published ждут решения модератора без подмены."""
+        published = make_plant(
+            self.school, self.healthy, publication_status=PublicationStatus.PUBLISHED,
+        )
+        draft = make_plant(self.school, self.healthy)
+        pending = make_plant(
+            self.school, self.healthy, publication_status=PublicationStatus.PENDING,
+        )
+
+        self._auth(self.student)
+        for plant in (pending, published):
+            for method, payload in (
+                ("patch", {"name": "Подмена перед модерацией"}),
+                ("put", self._payload(plant, name="Подмена перед модерацией")),
+            ):
+                with self.subTest(student_status=plant.publication_status, method=method):
+                    before = self._snapshot(plant)
+                    history_ids = set(HistoryEntry.objects.values_list("pk", flat=True))
+                    response = getattr(self.client, method)(
+                        self._url(plant), payload, format="json",
+                    )
+                    self.assertEqual(response.status_code, http_status.HTTP_403_FORBIDDEN)
+                    self._assert_unchanged(plant, before, history_ids)
+
+        response = self.client.patch(
+            self._url(draft), {"name": "Правка ученика"}, format="json",
+        )
+        self.assertEqual(response.status_code, http_status.HTTP_200_OK)
+        draft.refresh_from_db()
+        self.assertEqual(draft.name, "Правка ученика")
+
+        self._auth(self.teacher)
+        for plant in (pending, published):
+            with self.subTest(moderator_status=plant.publication_status):
+                response = self.client.patch(
+                    self._url(plant), {"name": "Модераторская правка"}, format="json",
+                )
+                self.assertEqual(response.status_code, http_status.HTTP_200_OK)
+                plant.refresh_from_db()
+                self.assertEqual(plant.name, "Модераторская правка")
 
     def test_foreign_actions_and_public_flag_cannot_bypass_school_scope(self):
         """Чужие карточки, включая опубликованные, нельзя менять через public=1 или действия."""
@@ -390,6 +448,8 @@ class PlantModerationApiTests(APITestCase):
             "field",
             "old_value",
             "new_value",
+            "request_id",
+            "request_type",
             "user_role",
             "created_at",
         }
@@ -417,6 +477,8 @@ class PlantModerationApiTests(APITestCase):
                     self.assertEqual(row["field"], entry.field)
                     self.assertEqual(row["old_value"], entry.old_value)
                     self.assertEqual(row["new_value"], entry.new_value)
+                    self.assertIsNone(row["request_id"])
+                    self.assertIsNone(row["request_type"])
                     self.assertEqual(row["user_role"], User.Role.TEACHER)
                     self.assertEqual(parse_datetime(row["created_at"]), entry.created_at)
 
@@ -843,19 +905,20 @@ class PlantModerationApiTests(APITestCase):
 
     def test_unknown_species_requires_request_approval(self):
         """Неизвестный вид нельзя подтвердить обычным PUT или PATCH даже администратору."""
+        plant = make_plant(self.school, self.healthy)
         for user in (self.student, self.teacher, self.admin):
             self._auth(user)
             for method in ("put", "patch"):
                 with self.subTest(user=user, method=method):
-                    before = self._snapshot(self.pending)
+                    before = self._snapshot(plant)
                     history_ids = set(HistoryEntry.objects.values_list("pk", flat=True))
                     response = getattr(self.client, method)(
-                        self._url(self.pending),
-                        self._payload(self.pending, species_id=self.species.pk), format="json",
+                        self._url(plant),
+                        self._payload(plant, species_id=self.species.pk), format="json",
                     )
                     self.assertEqual(response.status_code, http_status.HTTP_400_BAD_REQUEST)
                     self.assertIn("species_id", response.data)
-                    self._assert_unchanged(self.pending, before, history_ids)
+                    self._assert_unchanged(plant, before, history_ids)
 
     def test_unapproved_teacher_cannot_mutate_even_with_active_membership(self):
         """Учитель без approved_at не получает права записи через действующее закрепление."""

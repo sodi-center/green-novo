@@ -1,19 +1,34 @@
-import warnings
-from io import BytesIO
-from uuid import uuid4
+from datetime import UTC, datetime, timedelta
 
 from django.contrib.auth import get_user_model
-from django.core.files.base import ContentFile
 from django.urls import reverse
+from django.utils import timezone
 from drf_spectacular.utils import extend_schema_field
-from PIL import Image, ImageOps, UnidentifiedImageError
 from rest_framework import serializers
-from rest_framework.exceptions import NotFound
+from rest_framework.exceptions import NotFound, PermissionDenied
 
+from apps.accounts.models import ClassMembership
+
+from .image_utils import ImageUploadError, sanitize_image_upload
 from .models import HistoryEntry, Phenophase, Photo, Plant, Project, Request, Species, Status
 from .services import active_photos
 
 User = get_user_model()
+
+LONG_TEXT_MAX_LENGTH = 2000
+PLANTING_DATE_MIN = datetime(1900, 1, 1, tzinfo=UTC)
+
+
+def one_year_later(value: datetime) -> datetime:
+    """Календарный год без падения на 29 февраля високосной даты."""
+    try:
+        return value.replace(year=value.year + 1)
+    except ValueError:
+        return value.replace(year=value.year + 1, day=28)
+
+
+# Небольшой допуск на расхождение часов устройства и сервера.
+FUTURE_TAKEN_AT_TOLERANCE = timedelta(hours=1)
 
 
 class SpeciesSerializer(serializers.ModelSerializer):
@@ -45,22 +60,30 @@ class SchoolPlantField(serializers.PrimaryKeyRelatedField):
 class RequestSerializer(serializers.ModelSerializer):
     plant = SchoolPlantField(queryset=Plant.objects.none(), required=False, allow_null=True)
     new_plant = SchoolPlantField(queryset=Plant.objects.none(), required=False, allow_null=True)
+    problem_description = serializers.CharField(max_length=LONG_TEXT_MAX_LENGTH)
     author_role = serializers.CharField(source="author.role", read_only=True)
     curator_role = serializers.CharField(source="curator.role", read_only=True, default=None)
 
     class Meta:
         model = Request
         fields = [
-            "id", "type", "school", "plant", "new_plant", "proposed_species", "photo_file",
+            "id", "type", "school", "plant", "new_plant", "proposed_species",
+            "group_and_form", "watering_interval_days", "watering_norm_ml", "photo_file",
             "problem_description", "author_role", "curator_role", "status", "resolved_at",
-            "created_at", "updated_at", "archived_at",
+            "decision_reason", "created_at", "updated_at", "archived_at",
         ]
         read_only_fields = [
             "id", "school", "author_role", "curator_role", "status", "resolved_at",
-            "created_at", "updated_at", "archived_at",
+            "decision_reason", "created_at", "updated_at", "archived_at",
         ]
         # Уникальность замены проверяется через clean() под блокировкой растения.
         validators = []
+
+    def validate_photo_file(self, value):
+        try:
+            return sanitize_image_upload(value).file
+        except ImageUploadError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
 
     def validate(self, attrs):
         kind = attrs["type"]
@@ -89,6 +112,7 @@ class RequestApprovalSerializer(serializers.Serializer):
         queryset=Species.objects.filter(archived_at__isnull=True), required=False,
     )
     new_plant = SchoolPlantField(queryset=Plant.objects.none(), required=False)
+    reason = serializers.CharField(required=False, allow_blank=True, max_length=500)
 
     def validate(self, attrs):
         item = self.context["plant_request"]
@@ -105,6 +129,10 @@ class RequestApprovalSerializer(serializers.Serializer):
             if plant.pk == item.plant_id:
                 raise serializers.ValidationError({"new_plant": "Выберите другое растение."})
         return attrs
+
+
+class RequestRejectionSerializer(serializers.Serializer):
+    reason = serializers.CharField(max_length=500)
 
 
 class StatusSerializer(serializers.ModelSerializer):
@@ -161,40 +189,17 @@ class PhotoUploadSerializer(serializers.ModelSerializer):
         fields = ["file", "taken_at", "has_children", "consent"]
 
     def validate_file(self, value):
-        if value.size > 10 * 1024 * 1024:
-            raise serializers.ValidationError("Размер фото не должен превышать 10 МБ.")
         try:
-            with warnings.catch_warnings():
-                warnings.simplefilter("error", Image.DecompressionBombWarning)
-                with Image.open(value) as source:
-                    image_format = source.format
-                    if image_format not in ("JPEG", "PNG", "WEBP"):
-                        raise serializers.ValidationError("Допустимы только JPEG, PNG и WebP.")
-                    source.verify()
-                value.seek(0)
-                with Image.open(value) as source:
-                    source.load()
-                    image = ImageOps.exif_transpose(source).convert(
-                        "RGB" if image_format == "JPEG" else "RGBA",
-                    )
-                    # Перекодирование удаляет EXIF и скрытые данные из загруженного файла.
-                    image.info.clear()
-                    original = BytesIO()
-                    image.save(original, format=image_format)
-                    image.thumbnail((400, 400), Image.Resampling.LANCZOS)
-                    preview = BytesIO()
-                    image.save(preview, format="PNG")
-        except (
-            UnidentifiedImageError, OSError, ValueError, SyntaxError,
-            Image.DecompressionBombError, Image.DecompressionBombWarning,
-        ) as exc:
-            raise serializers.ValidationError(
-                "Загрузите корректное изображение JPEG, PNG или WebP.",
-            ) from exc
-        name = uuid4().hex
-        extension = {"JPEG": "jpg", "PNG": "png", "WEBP": "webp"}[image_format]
-        self.thumbnail = ContentFile(preview.getvalue(), name=f"{name}.png")
-        return ContentFile(original.getvalue(), name=f"{name}.{extension}")
+            processed = sanitize_image_upload(value, with_thumbnail=True)
+        except ImageUploadError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
+        self.thumbnail = processed.thumbnail
+        return processed.file
+
+    def validate_taken_at(self, value):
+        if value > timezone.now() + FUTURE_TAKEN_AT_TOLERANCE:
+            raise serializers.ValidationError("Дата съёмки не может быть в будущем")
+        return value
 
     def validate(self, attrs):
         if attrs.get("has_children", False) and not attrs.get("consent", False):
@@ -225,10 +230,11 @@ class PlantSerializer(serializers.ModelSerializer):
 
     Школа не редактируется: подставляется из профиля автора при создании
     (perform_create во view, в сериализатор приходит через context["school"]).
-    Даты последнего полива и удобрения — read-only проекции из журналов
-    watering/diary (docs/plants/02-data-model.md).
+    Даты последнего полива, кронирования и удобрения — read-only проекции
+    из журналов ухода (docs/plants/02-data-model.md).
     """
 
+    place_description = serializers.CharField(max_length=LONG_TEXT_MAX_LENGTH)
     school = serializers.SerializerMethodField()
     photos = serializers.SerializerMethodField()
     project = ProjectBriefSerializer(read_only=True)
@@ -285,8 +291,9 @@ class PlantSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = [
             "id", "school", "project", "species", "status", "phenophase",
-            "responsible_user", "last_watering_at", "last_fertilizing_at",
-            "created_at", "updated_at", "archived_at", "publication_status",
+            "responsible_user", "last_watering_at", "last_pruning_at",
+            "last_fertilizing_at", "created_at", "updated_at", "archived_at",
+            "publication_status",
         ]
 
     @extend_schema_field(PhotoSerializer(many=True))
@@ -309,10 +316,28 @@ class PlantSerializer(serializers.ModelSerializer):
         name = f"{user.last_name} {user.first_name}".strip()
         return {"user_id": user.pk, "username": user.username, "name": name or None}
 
+    def validate_planting_date(self, value):
+        if value < PLANTING_DATE_MIN:
+            raise serializers.ValidationError(
+                "Дата посадки не может быть раньше 01.01.1900."
+            )
+        if value > one_year_later(timezone.now()):
+            raise serializers.ValidationError(
+                "Дата посадки не может уходить в будущее больше чем на один год."
+            )
+        return value
+
     def validate(self, attrs):
         if "publication_status" in self.initial_data:
             raise serializers.ValidationError(
                 {"publication_status": "Используйте действия submit, publish и reject."}
+            )
+        request = self.context.get("request")
+        if "responsible_user_id" in self.initial_data and (
+            request is None or request.user.role not in (User.Role.TEACHER, User.Role.ADMIN)
+        ):
+            raise PermissionDenied(
+                "Ответственного ученика назначает учитель школы или администратор."
             )
         if (
             self.instance is not None
@@ -322,18 +347,50 @@ class PlantSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"species_id": "Подтверждение неизвестного вида возможно только через заявку."}
             )
-        # Проект привязывается только внутри своей школы. Школа карточки при
-        # создании — из context["school"] (выставляет view), при обновлении —
-        # сама карточка (школа не меняется).
+        # Проект и ответственный привязываются только внутри своей школы.
+        # Школа карточки при создании — из context["school"] (выставляет view),
+        # при обновлении — сама карточка (школа не меняется).
+        if self.instance is not None:
+            school = self.instance.school
+        else:
+            school = self.context.get("school")
         project = attrs.get("project", serializers.empty)
         if project not in (None, serializers.empty):
-            if self.instance is not None:
-                school = self.instance.school
-            else:
-                school = self.context.get("school")
             if school is not None and project.school_id != school.id:
                 raise serializers.ValidationError(
                     {"project_id": "Проект принадлежит другой школе."}
+                )
+        responsible_user = attrs.get("responsible_user", serializers.empty)
+        if responsible_user is not serializers.empty and responsible_user is not None:
+            # Ученик мог сменить класс или быть отчисленным уже после назначения.
+            # Неизменное текущее значение не блокирует правку остальных полей,
+            # но новое назначение всегда проверяется по действующей привязке.
+            unchanged = (
+                self.instance is not None
+                and self.instance.responsible_user_id == responsible_user.pk
+            )
+            valid_assignment = (
+                school is not None
+                and responsible_user.role == User.Role.STUDENT
+                and responsible_user.is_active
+                and not responsible_user.is_archived
+                and ClassMembership.objects.filter(
+                    student__user=responsible_user,
+                    student__archived_at__isnull=True,
+                    archived_at__isnull=True,
+                    school_class__archived_at__isnull=True,
+                    school_class__school=school,
+                    school_class__school__archived_at__isnull=True,
+                ).exists()
+            )
+            if not unchanged and not valid_assignment:
+                raise serializers.ValidationError(
+                    {
+                        "responsible_user_id": (
+                            "Ответственным можно назначить только ученика "
+                            "действующего класса той же школы."
+                        )
+                    }
                 )
         return attrs
 
@@ -374,11 +431,12 @@ class PlantRejectionSerializer(serializers.Serializer):
 
 class HistoryEntrySerializer(serializers.ModelSerializer):
     user_role = serializers.CharField(source="user.role", read_only=True)
+    request_id = serializers.IntegerField(read_only=True, allow_null=True)
 
     class Meta:
         model = HistoryEntry
         fields = [
             "id", "object_type", "object_id", "field", "old_value", "new_value",
-            "user_role", "created_at",
+            "request_id", "request_type", "user_role", "created_at",
         ]
         read_only_fields = fields

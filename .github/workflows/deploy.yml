@@ -1,9 +1,10 @@
 name: Deploy
 
 # Развертывание на целевой хост по SSH (без Docker, как и вся платформа):
-#   backend  — git pull на хосте → venv → migrate → collectstatic → рестарт
+#   backend  — git pull на хосте → venv → migrate → seed справочников → collectstatic → рестарт
 #              systemd-юнита (gunicorn), затем smoke-проверка /healthz/;
-#   frontend — сборка в CI и rsync dist/ в каталог раздачи nginx;
+#   frontend — сборка в CI и rsync dist/ в каталог раздачи nginx без
+#              мгновенного удаления hashed-ассетов;
 #   bot      — опционально, включается переменной репозитория DEPLOY_BOT=true.
 #
 # Разовая настройка хоста, таблица переменных и секретов — docs/07-deploy.md.
@@ -29,6 +30,7 @@ env:
   DEPLOY_PORT: ${{ vars.DEPLOY_PORT || '22' }}
   DEPLOY_DIR: ${{ vars.DEPLOY_DIR || '/srv/green-novo' }}
   FRONTEND_DIR: ${{ vars.FRONTEND_DIR || '/var/www/green-novo' }}
+  FRONTEND_ASSET_RETENTION_DAYS: ${{ vars.FRONTEND_ASSET_RETENTION_DAYS || '7' }}
   SERVICE_NAME: ${{ vars.SERVICE_NAME || 'green-novo' }}
   SERVICE_PORT: ${{ vars.SERVICE_PORT || '8000' }}
   DEPLOY_DOMAIN: ${{ vars.DEPLOY_DOMAIN || 'localhost' }}
@@ -70,6 +72,8 @@ jobs:
           set -a; . ../.env; set +a
           export DJANGO_SETTINGS_MODULE=config.settings.prod
           .venv/bin/python manage.py migrate --noinput
+          .venv/bin/python manage.py seed_plants_reference
+          .venv/bin/python manage.py seed_diary_reference
           .venv/bin/python manage.py collectstatic --noinput --clear
           # root-деплой создаёт root-файлы, а сервис работает под DEPLOY_OWNER —
           # вернуть владение (иначе gunicorn не сможет писать в SQLite)
@@ -121,6 +125,19 @@ jobs:
           chmod 600 ~/.ssh/deploy_key
           ssh-keyscan -p "$DEPLOY_PORT" -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts 2>/dev/null
 
+      - name: Проверить retention frontend-ассетов
+        run: |
+          case "$FRONTEND_ASSET_RETENTION_DAYS" in
+            ''|*[!0-9]*)
+              echo "::error::FRONTEND_ASSET_RETENTION_DAYS должен быть целым числом дней"
+              exit 1
+              ;;
+          esac
+          if [ "$FRONTEND_ASSET_RETENTION_DAYS" -lt 2 ]; then
+            echo "::error::FRONTEND_ASSET_RETENTION_DAYS не должен быть меньше 2: открытые страницы/PWA должны пережить деплой"
+            exit 1
+          fi
+
       - uses: actions/download-artifact@v4
         with:
           name: frontend-dist
@@ -128,9 +145,29 @@ jobs:
 
       - name: Раздать статику в каталог nginx
         run: |
-          rsync -az --delete \
+          # Сначала докладываем всё, кроме точек входа: hashed-файлы нового
+          # билда должны уже лежать на сервере, когда обновятся index.html/sw.js.
+          # --delete здесь нет: старые чанки остаются доступны открытым страницам
+          # и активным service worker'ам прошлых версий.
+          rsync -az \
+            --exclude='/index.html' \
+            --exclude='/sw.js' \
             -e "ssh -i ~/.ssh/deploy_key -p $DEPLOY_PORT" \
             dist/ "$DEPLOY_USER@$DEPLOY_HOST:$FRONTEND_DIR/"
+
+          # Второй проход обновляет index.html/sw.js и удаляет только обычные
+          # устаревшие файлы. Исключённые hashed-пути rsync не удаляет даже с
+          # --delete (rsync(1): excluded files are excluded from deletion).
+          rsync -az --delete \
+            --exclude='/assets/***' \
+            --exclude='/workbox-*.js' \
+            -e "ssh -i ~/.ssh/deploy_key -p $DEPLOY_PORT" \
+            dist/ "$DEPLOY_USER@$DEPLOY_HOST:$FRONTEND_DIR/"
+
+      - name: Зачистить hashed-файлы после retention-окна
+        run: |
+          ssh -i ~/.ssh/deploy_key -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" \
+            "set -e; if [ -d '$FRONTEND_DIR/assets' ]; then find '$FRONTEND_DIR/assets' -type f -mtime '+$FRONTEND_ASSET_RETENTION_DAYS' -delete; fi; find '$FRONTEND_DIR' -maxdepth 1 -type f -name 'workbox-*.js' -mtime '+$FRONTEND_ASSET_RETENTION_DAYS' -delete"
 
   bot:
     name: "Bot Max: рестарт"

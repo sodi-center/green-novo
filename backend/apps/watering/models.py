@@ -82,7 +82,13 @@ class WateringLog(BaseModel):
         OVERDUE = "overdue", "С опозданием"
 
     schedule = models.ForeignKey(
-        WateringSchedule, on_delete=models.PROTECT, related_name="logs", verbose_name="Расписание"
+        WateringSchedule, on_delete=models.PROTECT, related_name="logs", null=True, blank=True,
+        verbose_name="Расписание",
+    )
+    # Старые записи могут ссылаться на расписание без растения; новые всегда имеют plant.
+    plant = models.ForeignKey(
+        "plants.Plant", on_delete=models.PROTECT, related_name="watering_logs",
+        null=True, blank=True, verbose_name="Растение",
     )
     watered_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="watering_logs",
@@ -97,11 +103,21 @@ class WateringLog(BaseModel):
         null=True, blank=True, verbose_name="Интервал на момент полива, дней"
     )
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.NORMAL)
+    cancelled_at = models.DateTimeField(null=True, blank=True, verbose_name="Отменено")
+    cancelled_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
+        related_name="cancelled_watering_logs", verbose_name="Кто отменил",
+    )
+    cancellation_reason = models.TextField(blank=True, verbose_name="Причина отмены")
 
     class Meta:
         ordering = ["-watered_at", "-id"]
         verbose_name = "Полив"
         verbose_name_plural = "Журнал поливов"
+        constraints = [models.CheckConstraint(
+            condition=Q(plant__isnull=False) | Q(schedule__isnull=False),
+            name="watering_log_has_plant_or_schedule",
+        )]
 
 
 class WateringScheduleAdjustment(BaseModel):
@@ -128,6 +144,7 @@ class WateringScheduleAdjustment(BaseModel):
         constraints = [
             models.UniqueConstraint(
                 fields=["schedule", "target_date", "reason"],
+                condition=Q(reverted_at__isnull=True),
                 name="watering_unique_weather_adjustment",
             )
         ]

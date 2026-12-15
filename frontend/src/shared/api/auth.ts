@@ -12,10 +12,12 @@ import type {
   TeacherListItem,
   TeacherRegistrationResult,
   User,
+  UserRef,
 } from "./types";
 
 // Логин/refresh идут через чистый axios (не через api-инстанс), чтобы
 // интерцептор 401 не пытался refresh-ить при неверных учётных данных.
+// fetchMe использует общий api-клиент с интерцептором автоматического refresh.
 
 export async function login(username: string, password: string): Promise<void> {
   const { data } = await axios.post("/api/v1/auth/token/", { username, password });
@@ -23,9 +25,7 @@ export async function login(username: string, password: string): Promise<void> {
 }
 
 export async function fetchMe(): Promise<User> {
-  const { data } = await axios.get<User>("/api/v1/auth/me/", {
-    headers: { Authorization: `Bearer ${tokens.access}` },
-  });
+  const { data } = await api.get<User>("/auth/me/");
   return data;
 }
 
@@ -38,6 +38,16 @@ export function logout(): void {
 
 export async function fetchTeacherClasses(): Promise<TeacherClass[]> {
   const { data } = await api.get<TeacherClass[]>("/auth/teacher/classes/");
+  return data;
+}
+
+/** Ученики, доступные для назначения ответственным за растение. */
+export async function fetchResponsibleStudentOptions(
+  schoolId?: string, signal?: AbortSignal,
+): Promise<UserRef[]> {
+  const { data } = await api.get<UserRef[]>("/auth/students/responsible-options/", {
+    params: schoolId ? { school_id: schoolId } : {}, signal,
+  });
   return data;
 }
 

@@ -10,15 +10,20 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [
-      react(), 
+      react(),
       tailwindcss(),
       // <-- Настраиваем PWA через плагин
       VitePWA({
         registerType: 'autoUpdate',
+        // Service Worker в dev-режиме не нужен: он кэширует модули и мешает HMR.
+        devOptions: {
+          enabled: false
+        },
         includeAssets: ['favicon.png', 'apple-touch-icon.png'], // Файлы из папки public
         manifest: {
-          short_name: "Дневник",
-          name: "Дневник наблюдений",
+          // Название — по docs/06-brandbook.md.
+          short_name: "Укоренись",
+          name: "Укоренись в Новороссийске",
           icons: [
             {
               src: "/logo-circle.png",
@@ -38,6 +43,30 @@ export default defineConfig(({ mode }) => {
         // main-чанк с maplibre-gl (~2.7 МБ) больше дефолтного лимита precache 2 MiB.
         workbox: {
           maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
+          // Дефолтный navigateFallback отдаёт precached index.html offline-first
+          // даже при доступной сети: клиенты остаются на HTML прошлого билда.
+          navigateFallback: null,
+          // Иначе навигация на "/" матчилась бы в precached index.html раньше
+          // runtime-маршрута ниже.
+          directoryIndex: null,
+          runtimeCaching: [
+            {
+              urlPattern: ({ request, url }) =>
+                request.mode === "navigate" &&
+                !/^\/(api|admin|static|media)(\/|$)/.test(url.pathname),
+              handler: "NetworkFirst",
+              options: {
+                cacheName: "spa-navigations",
+                networkTimeoutSeconds: 3,
+                expiration: {
+                  maxEntries: 20,
+                },
+                precacheFallback: {
+                  fallbackURL: "index.html",
+                },
+              },
+            },
+          ],
         }
       })
     ],

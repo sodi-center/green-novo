@@ -285,7 +285,9 @@ class TeacherApproveView(TeacherModerationMixin, APIView):
         try:
             candidate.approve(request.user)
         except DjangoValidationError as exc:
-            return Response({"detail": exc.messages}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(
+                {"detail": " ".join(exc.messages)}, status=status.HTTP_400_BAD_REQUEST,
+            )
         return Response(_teacher_to_dict(candidate, request.user))
 
 
@@ -305,7 +307,9 @@ class TeacherRejectView(TeacherModerationMixin, APIView):
         try:
             candidate.reject(request.user, serializer.validated_data["reason"])
         except DjangoValidationError as exc:
-            return Response({"detail": exc.messages}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(
+                {"detail": " ".join(exc.messages)}, status=status.HTTP_400_BAD_REQUEST,
+            )
         return Response(_teacher_to_dict(candidate, request.user))
 
 
@@ -821,6 +825,82 @@ class TeacherClassesView(APIView):
             classes = SchoolClass.objects.filter(teacher=user, archived_at__isnull=True)
         serializer = TeacherClassSerializer(classes.select_related("school"), many=True)
         return Response(serializer.data)
+
+
+class ResponsibleStudentOptionsView(APIView):
+    """
+    GET /api/v1/auth/students/responsible-options/ — ученики для выбора
+    ответственного за растение.
+
+    Учитель получает учеников действующих классов, за которые он отвечает,
+    плюс учеников всех классов школ, где он является ответственным учителем.
+    Администратор получает всех действующих учеников; ученик — только себя.
+    Необязательный `school_id` дополнительно сужает список до школы карточки
+    и никогда не расширяет исходную область доступа.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        user = request.user
+        if not user.is_active or user.is_archived:
+            return Response(
+                {"detail": "Учётная запись недоступна."}, status=status.HTTP_403_FORBIDDEN
+            )
+        students = User.objects.filter(
+            role=User.Role.STUDENT,
+            is_active=True,
+            archived_at__isnull=True,
+            student_profile__archived_at__isnull=True,
+            student_profile__class_memberships__archived_at__isnull=True,
+            student_profile__class_memberships__school_class__archived_at__isnull=True,
+            student_profile__class_memberships__school_class__school__archived_at__isnull=True,
+        )
+        if user.role == User.Role.TEACHER:
+            profile = getattr(user, "teacher_profile", None)
+            if profile is None or not user.is_approved:
+                return Response(
+                    {"detail": "Доступно только утверждённым учителям."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+            member_school_ids = SchoolMembership.objects.filter(
+                teacher=profile, archived_at__isnull=True, school__archived_at__isnull=True
+            ).values_list("school_id", flat=True)
+            responsible_school_ids = School.objects.filter(
+                responsible_teacher=profile, archived_at__isnull=True
+            ).values_list("id", flat=True)
+            accountable_classes = SchoolClass.objects.filter(
+                archived_at__isnull=True, school__archived_at__isnull=True
+            ).filter(
+                Q(teacher=user, school_id__in=member_school_ids)
+                | Q(school_id__in=responsible_school_ids)
+            )
+            students = students.filter(
+                student_profile__class_memberships__school_class__in=accountable_classes
+            )
+        elif user.role == User.Role.STUDENT:
+            students = students.filter(pk=user.pk)
+        elif user.role != User.Role.ADMIN:
+            return Response(
+                {"detail": "Нет доступа к списку учеников."}, status=status.HTTP_403_FORBIDDEN
+            )
+
+        school_id = request.query_params.get("school_id")
+        if school_id is not None:
+            try:
+                school_id = int(school_id)
+                if school_id <= 0:
+                    raise ValueError
+            except (TypeError, ValueError):
+                return Response(
+                    {"school_id": ["ID школы должен быть положительным целым числом."]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            students = students.filter(
+                student_profile__class_memberships__school_class__school_id=school_id
+            )
+        students = students.distinct().order_by("username")
+        return Response([user_repr(student) for student in students])
 
 
 class StudentRegistrationClassView(APIView):
