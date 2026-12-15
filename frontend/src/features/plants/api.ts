@@ -107,6 +107,14 @@ export function fetchPlantRequests(mine: boolean, status?: PlantRequestStatus, s
   }, signal);
 }
 
+/** Лёгкий count без выкачивания всего списка — нужен для выбора стартовой вкладки. */
+export async function fetchPlantRequestsCount(mine: boolean, signal?: AbortSignal): Promise<number> {
+  const { data } = await api.get<Paginated<PlantRequest>>("/plants/requests/", {
+    params: { page_size: 1, ...(mine ? { mine: 1 } : {}) }, signal,
+  });
+  return data.count;
+}
+
 export async function createPlantRequest(payload: PlantRequestWrite): Promise<PlantRequest> {
   const body = new FormData();
   body.append("type", payload.type);

@@ -38,9 +38,14 @@ export function PublicPlantPage() {
           <p className="public-plant-caption">Публичная карточка</p>
           <h1>{plant.name}</h1>
           <PublicPlantStatus status={plant.status} />
-          {mainPhoto && <figure className="public-plant-photo">
-            <img src={mainPhoto.thumbnail} alt={`Фотография растения «${plant.name}»`} loading="lazy" />
-          </figure>}
+          {mainPhoto
+            ? <figure className="public-plant-photo">
+              <img src={mainPhoto.thumbnail} alt={`Фотография растения «${plant.name}»`} loading="lazy" />
+            </figure>
+            : <div className="public-plant-photo-empty">
+              <strong>Фотографий пока нет</strong>
+              <p>Карточка опубликована, но снимки этого растения ещё не добавлены.</p>
+            </div>}
           <dl>
             <dt>Вид</dt><dd>{plant.species?.name ?? "Вид не подтверждён"}</dd>
             <dt>Школа</dt><dd>{plant.school.name}</dd>

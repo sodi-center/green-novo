@@ -8,8 +8,9 @@ import { useRef, useState, type FormEvent } from "react";
 
 import type { PlantRequest, PlantRequestStatus, PlantRequestType } from "../../../shared/api/types";
 import { useAuthStore } from "../../../shared/stores/auth";
-import { decidePlantRequest, fetchPlantRequests, fetchReferences } from "../api";
+import { decidePlantRequest, fetchReferences } from "../api";
 import { formatDate, PlantError } from "../presentation";
+import { usePlantRequests } from "../usePlantRequests";
 
 const typeLabels: Record<PlantRequestType, string> = {
   new_species: "Новый вид", correction: "Исправление вида",
@@ -109,15 +110,9 @@ function RequestCard({ item }: { item: PlantRequest }) {
 export function PlantRequestsPage() {
   const user = useAuthStore((state) => state.user);
   const curator = user?.role === "admin" || (user?.role === "teacher" && user.profile.schools.some((school) => school.is_responsible));
-  const [scope, setScope] = useState<"mine" | "school">("mine");
   const [status, setStatus] = useState<PlantRequestStatus | "all">("all");
   const [limit, setLimit] = useState(20);
-  const mine = user?.role !== "admin" && (!curator || scope === "mine");
-  const requests = useQuery({
-    queryKey: ["plant-requests", user?.id, "list", mine, status],
-    queryFn: ({ signal }) => fetchPlantRequests(mine, status === "all" ? undefined : status, signal),
-    enabled: !!user, networkMode: "always",
-  });
+  const { canChooseScope, mine, requests, scope, setScope } = usePlantRequests(user, curator, status);
   useIonViewWillEnter(() => { if (user) void requests.refetch(); }, [user, requests.refetch]);
   const canCreate = user?.role === "teacher" ? user.profile.schools.length > 0 : user?.role === "student" && user.profile.classes.length > 0;
   return <IonPage>
@@ -126,9 +121,9 @@ export function PlantRequestsPage() {
       <div>
         <IonButton fill="clear" routerLink="/plants" routerDirection="back">К растениям</IonButton>
         {canCreate && <IonButton fill="outline" routerLink="/plants/requests/new?type=new_species">Запросить новый вид</IonButton>}
-        {curator && user?.role !== "admin" && <IonSegment value={scope} onIonChange={(event) => { setScope(event.detail.value === "school" ? "school" : "mine"); setLimit(20); }}>
+        {canChooseScope && <IonSegment value={scope} onIonChange={(event) => { setScope(event.detail.value === "school" ? "school" : "mine"); setLimit(20); }}>
           <IonSegmentButton value="mine"><IonLabel>Мои заявки</IonLabel></IonSegmentButton>
-          <IonSegmentButton value="school"><IonLabel>Заявки школы</IonLabel></IonSegmentButton>
+          <IonSegmentButton value="school"><IonLabel>Очередь школы</IonLabel></IonSegmentButton>
         </IonSegment>}
         <IonSelect label="Статус заявки" labelPlacement="stacked" value={status} cancelText="Отмена" okText="Выбрать"
           onIonChange={(event) => { setStatus(event.detail.value as PlantRequestStatus | "all"); setLimit(20); }}>
@@ -136,7 +131,7 @@ export function PlantRequestsPage() {
           {Object.entries(statusLabels).map(([value, label]) => <IonSelectOption key={value} value={value}>{label}</IonSelectOption>)}
         </IonSelect>
         <IonButton fill="clear" disabled={requests.isFetching} onClick={() => void requests.refetch()}>Обновить заявки</IonButton>
-        <IonNote className="block">{mine ? "Мои заявки" : "Заявки доступных школ"}</IonNote>
+        <IonNote className="block">{mine ? "Мои заявки" : user?.role === "admin" ? "Заявки доступных школ" : "Очередь заявок школы"}</IonNote>
       </div>
       {requests.isPending && <IonSpinner aria-label="Загрузка заявок" />}
       {requests.isError && <PlantError error={requests.error} retry={() => void requests.refetch()} />}

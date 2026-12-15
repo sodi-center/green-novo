@@ -33,6 +33,14 @@
 .public-map-cluster {
   cursor: pointer;
   filter: drop-shadow(0 1px 2px rgba(36, 59, 51, 0.4));
+  /* Даже самый маленький donut (32px) получает мобильную hit-area 44×44 px.
+     Сама диаграмма остаётся прежнего размера и центрируется внутри зоны нажатия. */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 50%;
 }
 
 .public-plant-status {
@@ -50,18 +58,35 @@
 }
 
 .public-plant-popup {
+  display: block;
   min-width: 150px;
   max-width: 240px;
   overflow-wrap: anywhere;
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.public-plant-popup strong {
+  display: block;
 }
 
 .public-plant-popup p {
   margin: 8px 0;
 }
 
-.public-plant-popup a {
+.public-plant-popup-cta {
   display: block;
   padding: 12px 0 4px;
+  color: var(--ion-color-primary);
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+.public-plant-popup:focus-visible {
+  outline: 2px solid var(--ion-color-primary);
+  outline-offset: 3px;
+  border-radius: 4px;
 }
 
 .public-map-list {
@@ -95,6 +120,27 @@
   object-fit: cover;
   border-radius: 12px;
   border: 1px solid var(--ion-color-light-shade);
+}
+
+.public-plant-photo-empty {
+  margin: 16px 0 0;
+  padding: 32px 20px;
+  border: 1px dashed var(--ion-color-medium);
+  border-radius: 12px;
+  background: var(--ion-color-light);
+  color: var(--ion-color-medium-shade);
+  text-align: center;
+}
+
+.public-plant-photo-empty strong {
+  display: block;
+  color: var(--ion-color-dark);
+  font-size: 1.05rem;
+}
+
+.public-plant-photo-empty p {
+  margin: 8px auto 0;
+  max-width: 420px;
 }
 
 .public-plant-caption,
