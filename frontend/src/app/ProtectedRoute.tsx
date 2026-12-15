@@ -1,5 +1,6 @@
-import { IonSpinner } from "@ionic/react";
+import { IonSpinner, useIonRouter } from "@ionic/react";
 import type { ReactNode } from "react";
+import { useEffect } from "react";
 import { Navigate } from "react-router-dom";
 
 import { useAuthStore } from "../shared/stores/auth";
@@ -7,6 +8,11 @@ import { useAuthStore } from "../shared/stores/auth";
 /** Пропускает внутрь только авторизованных; пока профиль грузится — индикатор. */
 export function ProtectedRoute({ children }: { children: ReactNode }) {
   const status = useAuthStore((state) => state.status);
+  const router = useIonRouter();
+
+  useEffect(() => {
+    if (status === "guest") router.navigateRoot("/login");
+  }, [status, router]);
 
   if (status === "loading") {
     return (
@@ -15,7 +21,10 @@ export function ProtectedRoute({ children }: { children: ReactNode }) {
       </div>
     );
   }
-  if (status === "guest") return <Navigate to="/login" replace />;
+  // Редирект гостя выполняет navigateRoot (Ionic), а не <Navigate replace />:
+  // React Router-редирект из вкладочного outlet'а циклит /login ↔ /plants
+  // («Too many attempts to navigate or modify history», чёрный экран).
+  if (status === "guest") return null;
   return <>{children}</>;
 }
 
