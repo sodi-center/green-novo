@@ -4,9 +4,11 @@ import {
   IonSelectOption, IonSpinner, IonTextarea, IonTitle, IonToolbar, useIonAlert, useIonViewWillEnter,
 } from "@ionic/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { clipboardOutline } from "ionicons/icons";
 import { useRef, useState, type FormEvent } from "react";
 
 import type { PlantRequest, PlantRequestStatus, PlantRequestType } from "../../../shared/api/types";
+import { EmptyState } from "../../../shared/components/EmptyState";
 import { useAuthStore } from "../../../shared/stores/auth";
 import { decidePlantRequest, fetchPlantRequests, fetchReferences } from "../api";
 import { formatDate, PlantError } from "../presentation";
@@ -120,6 +122,13 @@ export function PlantRequestsPage() {
   });
   useIonViewWillEnter(() => { if (user) void requests.refetch(); }, [user, requests.refetch]);
   const canCreate = user?.role === "teacher" ? user.profile.schools.length > 0 : user?.role === "student" && user.profile.classes.length > 0;
+  const emptyText = status !== "all"
+    ? `В этом списке нет заявок со статусом «${statusLabels[status]}». Попробуйте выбрать «Все статусы».`
+    : mine
+      ? canCreate
+        ? "У вас ещё нет заявок. Когда вы отправите запрос на новый вид, исправление или замену растения, он появится здесь."
+        : "У вас ещё нет заявок. Когда они появятся, здесь будет виден их статус и решение."
+      : "В доступных школах пока нет заявок. Новые заявки появятся здесь и будут ждать решения куратора.";
   return <IonPage>
     <IonHeader><IonToolbar color="primary"><IonTitle>Заявки</IonTitle></IonToolbar></IonHeader>
     <IonContent className="ion-padding"><div className="mx-auto max-w-2xl">
@@ -140,7 +149,11 @@ export function PlantRequestsPage() {
       </div>
       {requests.isPending && <IonSpinner aria-label="Загрузка заявок" />}
       {requests.isError && <PlantError error={requests.error} retry={() => void requests.refetch()} />}
-      {!requests.isError && requests.data?.length === 0 && <p>Заявок пока нет.</p>}
+      {!requests.isError && requests.data?.length === 0 && (
+        <EmptyState icon={clipboardOutline} title={status === "all" ? "Заявок пока нет" : "Ничего не найдено"}>
+          <p>{emptyText}</p>
+        </EmptyState>
+      )}
       {!requests.isError && requests.data?.slice(0, limit).map((item) => <RequestCard key={`${user?.id}:${item.id}`} item={item} />)}
       {!requests.isError && (requests.data?.length ?? 0) > limit && <IonButton expand="block" fill="outline" onClick={() => setLimit(limit + 20)}>Показать ещё</IonButton>}
     </div></IonContent>

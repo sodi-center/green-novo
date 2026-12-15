@@ -28,6 +28,9 @@ import {
   createOutline,
   personAddOutline,
   personRemoveOutline,
+  peopleOutline,
+  schoolOutline,
+  searchOutline,
   shareSocialOutline,
   trashOutline,
 } from "ionicons/icons";
@@ -46,6 +49,7 @@ import {
   updateSchool,
 } from "../../../shared/api/auth";
 import type { SchoolClassItem, TeacherListItem } from "../../../shared/api/types";
+import { EmptyState } from "../../../shared/components/EmptyState";
 import { TEACHER_STATUS_LABEL, teacherName } from "./TeachersPage";
 
 function buildInviteLink(inviteUuid: string): string {
@@ -389,9 +393,13 @@ export function SchoolDetailPage() {
             <IonList inset>
               <IonListHeader>Учителя</IonListHeader>
               {school.teachers.length === 0 && (
-                <IonItem lines="none">
-                  <IonNote>Учителей в школе пока нет</IonNote>
-                </IonItem>
+                <EmptyState compact icon={peopleOutline} title="Учителей пока нет">
+                  <p>
+                    {school.can_edit
+                      ? "В школе ещё нет учителей. Нажмите «Закрепить учителя», чтобы добавить первого."
+                      : "В школе ещё нет закреплённых учителей. Когда их добавят, они появятся здесь."}
+                  </p>
+                </EmptyState>
               )}
               {school.teachers.map((t) => (
                 <IonItem key={t.user_id}>
@@ -431,11 +439,13 @@ export function SchoolDetailPage() {
             <IonList inset>
               <IonListHeader>Классы/группы</IonListHeader>
               {school.classes.length === 0 && (
-                <IonItem lines="none">
-                  <IonNote>
-                    {school.can_edit ? "Классов пока нет" : "Ваших классов в школе нет"}
-                  </IonNote>
-                </IonItem>
+                <EmptyState compact icon={schoolOutline} title="Классов пока нет">
+                  <p>
+                    {school.can_edit
+                      ? "Классов или групп ещё нет. Добавьте первую группу, чтобы приглашать учеников по ссылке."
+                      : "Ваших классов в этой школе нет. Когда класс создадут или назначат вам, он появится здесь."}
+                  </p>
+                </EmptyState>
               )}
               {school.classes.map((c) => (
                 <IonItem key={c.id}>
@@ -576,9 +586,9 @@ export function SchoolDetailPage() {
                 </IonItem>
               )}
               {candidatesQuery.data?.length === 0 && (
-                <IonItem lines="none">
-                  <IonNote>Никого не найдено</IonNote>
-                </IonItem>
+                <EmptyState compact icon={searchOutline} title="Ничего не найдено">
+                  <p>По этому запросу учителей нет. Попробуйте другой код, ФИО или email.</p>
+                </EmptyState>
               )}
               {candidatesQuery.data
                 ?.filter((t) => !school?.teachers.some((attached) => attached.user_id === t.id))

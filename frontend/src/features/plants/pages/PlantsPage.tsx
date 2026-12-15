@@ -3,10 +3,11 @@ import {
   IonListHeader, IonPage, IonSegment, IonSegmentButton, IonSelect, IonSelectOption, IonSpinner, IonToolbar, useIonViewWillEnter,
 } from "@ionic/react";
 import { useQuery } from "@tanstack/react-query";
-import { addOutline } from "ionicons/icons";
+import { addOutline, archiveOutline, checkmarkDoneOutline, funnelOutline, leafOutline } from "ionicons/icons";
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
+import { EmptyState } from "../../../shared/components/EmptyState";
 import { SectionTitle } from "../../../shared/components/SectionTitle";
 import { useAuthStore } from "../../../shared/stores/auth";
 import { fetchPlants, fetchReferences } from "../api";
@@ -36,6 +37,31 @@ export function PlantsPage() {
     if (user) { void plants.refetch(); void references.refetch(); }
   }, [user, plants.refetch, references.refetch]);
   const filtered = plants.data?.filter((plant) => statusId === "all" || plant.status.id === statusId) ?? [];
+  const emptyState = statusId !== "all"
+    ? {
+      icon: funnelOutline,
+      title: "Ничего не найдено",
+      text: "С выбранным состоянием растений нет. Попробуйте другое состояние или вариант «Все состояния».",
+    }
+    : mode === "pending"
+      ? {
+        icon: checkmarkDoneOutline,
+        title: "Очередь модерации пуста",
+        text: "Сейчас нет растений, ожидающих проверки. Новые карточки появятся здесь после отправки.",
+      }
+      : mode === "archive"
+        ? {
+          icon: archiveOutline,
+          title: "Архив пуст",
+          text: "В архиве нет растений. Архивированные карточки появятся здесь.",
+        }
+        : {
+          icon: leafOutline,
+          title: "Растений пока нет",
+          text: canCreate
+            ? "Растений ещё нет. Добавьте первое растение кнопкой «+» вверху экрана."
+            : "Растений ещё нет. Когда они появятся в вашей школе, список заполнится автоматически.",
+        };
 
   return (
     <IonPage>
@@ -93,7 +119,11 @@ export function PlantsPage() {
                 </IonItem>
               ))}
             </IonList>
-            {filtered.length === 0 && <p>{statusId !== "all" ? "Растений с таким состоянием нет." : mode === "pending" ? "Очередь модерации пуста." : mode === "archive" ? "Архив пуст." : "Пока нет растений. Добавьте первое растение."}</p>}
+            {filtered.length === 0 && (
+              <EmptyState icon={emptyState.icon} title={emptyState.title}>
+                <p>{emptyState.text}</p>
+              </EmptyState>
+            )}
             {filtered.length > limit && <IonButton expand="block" fill="outline" onClick={() => setLimit(limit + 20)}>Показать ещё</IonButton>}
           </>
         )}

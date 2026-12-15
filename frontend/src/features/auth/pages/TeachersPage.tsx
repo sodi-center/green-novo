@@ -13,10 +13,12 @@ import {
   IonToolbar,
 } from "@ionic/react";
 import { useQuery } from "@tanstack/react-query";
+import { peopleOutline, searchOutline } from "ionicons/icons";
 import { useState } from "react";
 
 import { fetchTeachers } from "../../../shared/api/auth";
 import type { TeacherListItem } from "../../../shared/api/types";
+import { EmptyState } from "../../../shared/components/EmptyState";
 import { SectionTitle } from "../../../shared/components/SectionTitle";
 
 export const TEACHER_STATUS_LABEL: Record<string, string> = {
@@ -106,11 +108,17 @@ export function TeachersPage() {
             )}
             <IonList inset>
               {pending.length === 0 && rest.length === 0 && (
-                <IonItem lines="none">
-                  <IonNote>
-                    {needle ? "Никого не найдено" : "Учителей в системе пока нет"}
-                  </IonNote>
-                </IonItem>
+                <EmptyState
+                  compact
+                  icon={needle ? searchOutline : peopleOutline}
+                  title={needle ? "Ничего не найдено" : "Учителей пока нет"}
+                >
+                  <p>
+                    {needle
+                      ? "По этому запросу учителей нет. Проверьте код, ФИО или email."
+                      : "Зарегистрированные учителя появятся здесь. Новые заявки попадут в блок «На согласовании»."}
+                  </p>
+                </EmptyState>
               )}
               {rest.length > 0 && pending.length === 0 && (
                 <IonListHeader>Учителя</IonListHeader>
