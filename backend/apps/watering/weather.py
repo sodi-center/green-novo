@@ -40,7 +40,7 @@ def heat_interval(interval_days: int, temperature_mean: float) -> int:
 def forecast(
     latitude: float, longitude: float, *, timezone_name: str = "Europe/Moscow"
 ) -> list[WeatherDay]:
-    """Три дня начиная с завтрашнего; у Open-Meteo также запрашиваются 5 прошедших суток."""
+    """Окно из 10 суток (5 прошедших, сегодня и 4 будущих) в указанном часовом поясе."""
     if not (math.isfinite(latitude) and -90 <= latitude <= 90):
         raise WeatherError("Некорректная широта растения.")
     if not (math.isfinite(longitude) and -180 <= longitude <= 180):
@@ -94,6 +94,8 @@ def forecast(
         by_date = {entry.date: entry for entry in result}
         if len(by_date) != len(result):
             raise ValueError("duplicate dates")
-        return [by_date[today + timedelta(days=offset)] for offset in range(1, 4)]
+        # Отдаём всё окно целиком: 5 прошедших суток, сегодня и 4 будущих —
+        # его сохраняет sync_weather; день для корректировки жары ищется по дате.
+        return [by_date[today + timedelta(days=offset)] for offset in range(-5, 5)]
     except (KeyError, TypeError, ValueError, OverflowError) as exc:
         raise WeatherError("Сервис погоды вернул неполный прогноз.") from exc

@@ -8,7 +8,7 @@ from apps.watering.weather import WeatherError, forecast
 
 
 class Command(BaseCommand):
-    help = "Показать прогноз на три дня для растения, не меняя расписание."
+    help = "Показать окно прогноза Open-Meteo (10 суток) для растения, не меняя расписание."
 
     def add_arguments(self, parser):
         parser.add_argument("plant_id", type=int)
