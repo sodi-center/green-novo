@@ -92,6 +92,67 @@ ion-note.hint--button {
   font-variant-numeric: tabular-nums;
 }
 
+/* Пустое состояние списка: явно объясняет, что данных нет, а экран не сломан. */
+.empty-state {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  max-width: 440px;
+  margin: 28px auto;
+  padding: 28px 20px;
+  text-align: center;
+  color: var(--ion-color-step-700, var(--ion-color-medium));
+  border: 1px solid rgba(var(--ion-color-primary-rgb), 0.12);
+  border-radius: 16px;
+  background: rgba(var(--ion-color-primary-rgb), 0.05);
+}
+
+.empty-state__icon {
+  width: 30px;
+  height: 30px;
+  padding: 11px;
+  color: var(--ion-color-primary);
+  border-radius: 50%;
+  background: rgba(var(--ion-color-primary-rgb), 0.12);
+  font-size: 30px;
+}
+
+.empty-state__title {
+  margin: 0;
+  color: var(--ion-color-dark);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.empty-state__text {
+  max-width: 34em;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.empty-state__text p {
+  margin: 0;
+}
+
+.empty-state__action {
+  margin-top: 6px;
+}
+
+.empty-state--compact {
+  margin: 8px auto 16px;
+  padding: 16px 12px;
+  border-color: transparent;
+  background: transparent;
+}
+
+.empty-state--compact .empty-state__icon {
+  width: 24px;
+  height: 24px;
+  padding: 8px;
+  font-size: 24px;
+}
+
 /* Бренд-блок экранов входа/регистрации (мокапы .brand): знак над названием,
    по центру. Знак — круглый логотип платформы (frontend/public/logo-circle.png). */
 .brand {
@@ -115,14 +176,17 @@ ion-note.hint--button {
   max-width: 100%;
 }
 
-/* Круглая мини-версия логотипа слева от заголовка раздела (в тулбаре). */
+/* Круглая мини-версия логотипа слева от заголовка раздела (в тулбаре).
+   Без transform: сдвиг визуально выносил верх картинки за overflow:hidden
+   внутри IonTitle, и круг обрезался на 2 px. */
 ion-title .title-mark {
   display: inline-block;
   width: 26px;
   height: 26px;
   margin-inline-end: 8px;
   vertical-align: middle;
-  transform: translateY(-2px);
+  object-fit: contain;
+  border-radius: 50%;
 }
 
 /* Firefox: удерживать ion-input и его нативное поле в границах контейнера

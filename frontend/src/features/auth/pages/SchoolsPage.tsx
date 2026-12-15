@@ -14,11 +14,12 @@ import {
   useIonToast,
 } from "@ionic/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { addOutline } from "ionicons/icons";
+import { addOutline, schoolOutline } from "ionicons/icons";
 import { useIonRouter } from "@ionic/react";
 
 import { createSchool, fetchSchools } from "../../../shared/api/auth";
 import type { SchoolListItem } from "../../../shared/api/types";
+import { EmptyState } from "../../../shared/components/EmptyState";
 import { SectionTitle } from "../../../shared/components/SectionTitle";
 
 /**
@@ -97,9 +98,9 @@ export function SchoolsPage() {
         {schools && (
           <IonList inset>
             {schools.length === 0 && (
-              <IonItem lines="none">
-                <IonNote>Школ пока нет</IonNote>
-              </IonItem>
+              <EmptyState compact icon={schoolOutline} title="Школ пока нет">
+                <p>Школ в списке нет. Когда школа будет добавлена или вас закрепят за ней, она появится здесь.</p>
+              </EmptyState>
             )}
             {schools.map((school: SchoolListItem) => (
               <IonItem key={school.id} button detail routerLink={`/schools/${school.id}`}>

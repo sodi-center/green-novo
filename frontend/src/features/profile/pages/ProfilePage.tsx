@@ -12,6 +12,7 @@ import {
 } from "@ionic/react";
 import { logOutOutline, personOutline, schoolOutline } from "ionicons/icons";
 
+import { EmptyState } from "../../../shared/components/EmptyState";
 import { SectionTitle } from "../../../shared/components/SectionTitle";
 import { useAuthStore } from "../../../shared/stores/auth";
 
@@ -52,6 +53,16 @@ export function ProfilePage() {
                   <p>{user.role_display}</p>
                 </IonLabel>
               </IonItem>
+              {user.role === "student" && user.profile.classes.length === 0 && (
+                <EmptyState compact icon={schoolOutline} title="Классов пока нет">
+                  <p>Вы не привязаны ни к одному классу. Перейдите по ссылке приглашения учителя, чтобы подключиться.</p>
+                </EmptyState>
+              )}
+              {user.role === "teacher" && user.profile.schools.length === 0 && (
+                <EmptyState compact icon={schoolOutline} title="Школ пока нет">
+                  <p>Вы не закреплены ни за одной школой. Когда администратор или ответственный добавит вас, школа появится здесь.</p>
+                </EmptyState>
+              )}
               {user.profile.classes.map((c) => (
                 <IonItem key={c.id}>
                   <IonIcon aria-hidden="true" icon={schoolOutline} color="medium" slot="start" />

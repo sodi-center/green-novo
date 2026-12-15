@@ -3,6 +3,7 @@ import {
 } from "@ionic/react";
 import { useQuery } from "@tanstack/react-query";
 import type { FeatureCollection, Point } from "geojson";
+import { leafOutline } from "ionicons/icons";
 import {
   type GeoJSONSource, type MapLayerMouseEvent, type MapSourceDataEvent, type MapStyleDataEvent, LngLatBounds, type MapLibreMap, Marker, Popup,
 } from "maplibre-gl";
@@ -11,6 +12,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { Link, useNavigate } from "react-router-dom";
 
 import type { PublicMapPlant } from "../../../shared/api/types";
+import { EmptyState } from "../../../shared/components/EmptyState";
 import { MapView } from "../../../shared/components/MapView";
 import { SectionTitle } from "../../../shared/components/SectionTitle";
 import { fetchPublicMap, hasValidCoordinates, publicStatusColor } from "../publicApi";
@@ -376,7 +378,11 @@ export function PublicMapPage() {
         {query.isPending && <div role="status"><IonSpinner name="crescent" /> Загрузка карты…</div>}
         {query.isError && <PublicPlantError error={query.error} retry={() => void query.refetch()} />}
         {!query.isError && query.data && <>
-          <p role="status">{plants.length ? `На карте: ${plants.length}` : "Пока нет опубликованных растений с координатами."}</p>
+          {plants.length ? <p role="status">На карте: {plants.length}</p> : (
+            <EmptyState compact icon={leafOutline} title="Растений на карте пока нет">
+              <p>Опубликованных растений с координатами нет. Когда школы опубликуют растения, метки появятся на карте автоматически.</p>
+            </EmptyState>
+          )}
           {hiddenCount > 0 && <p>Без корректных координат: {hiddenCount}. Эти растения не показаны на карте.</p>}
           <div className="public-map-legend" aria-label="Состояния растений">
             {statuses.map((status) => <PublicPlantStatus key={`${status.name}:${status.color}`} status={status} />)}

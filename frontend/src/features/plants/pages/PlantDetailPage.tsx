@@ -5,11 +5,12 @@ import {
 } from "@ionic/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { isAxiosError } from "axios";
-import { warningOutline } from "ionicons/icons";
+import { timeOutline, warningOutline } from "ionicons/icons";
 import { useState } from "react";
 import { useParams } from "react-router-dom";
 
 import type { PlantHistoryEntry, UserRef } from "../../../shared/api/types";
+import { EmptyState } from "../../../shared/components/EmptyState";
 import { useAuthStore } from "../../../shared/stores/auth";
 import { actOnPlant, fetchLatestModerationReason, fetchPlant, fetchPlantHistory, type PlantAction } from "../api";
 import { PhotoGallery } from "../PhotoGallery";
@@ -153,7 +154,11 @@ export function PlantDetailPage() {
                 <p>{formatDate(entry.created_at)} · {roleLabels[entry.user_role]}</p>
               </IonLabel>
             </IonItem>)}
-            {!history.isError && history.data?.count === 0 && <IonItem><IonLabel>Изменений пока нет.</IonLabel></IonItem>}
+            {!history.isError && history.data?.count === 0 && (
+              <EmptyState compact icon={timeOutline} title="Изменений пока нет">
+                <p>Изменений карточки ещё не было. Новые записи истории появятся здесь после правок.</p>
+              </EmptyState>
+            )}
           </IonList>}
           {moderationComplete && !!history.data?.count && <div className="flex items-center gap-2 py-2">
             <IonButton fill="outline" disabled={historyPage === 1 || history.isFetching} onClick={() => setHistoryPage(historyPage - 1)}>Предыдущие</IonButton>

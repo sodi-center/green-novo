@@ -3,9 +3,11 @@ import {
   IonNote, IonSpinner, IonTitle, IonToolbar,
 } from "@ionic/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { imagesOutline } from "ionicons/icons";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import type { Plant, PlantPhoto } from "../../shared/api/types";
+import { EmptyState } from "../../shared/components/EmptyState";
 import { useAuthStore } from "../../shared/stores/auth";
 import { fetchPlantPhotoContent, uploadPlantPhoto, type PlantPhotoUpload } from "./api";
 import { formatDate, PlantError } from "./presentation";
@@ -167,7 +169,11 @@ export function PhotoGallery({ plant }: { plant: Plant }) {
   return (
     <section className="py-2" aria-label="Фотографии растения">
       <h2>Фотографии ({photos.length}/{PHOTO_LIMIT})</h2>
-      {photos.length === 0 && <p><IonNote>Фотографий пока нет.</IonNote></p>}
+      {photos.length === 0 && (
+        <EmptyState compact icon={imagesOutline} title="Фотографий пока нет">
+          <p>{canUpload ? "Фотографий ещё нет. Добавьте первую фотографию растения ниже." : "Фотографий ещё нет. Когда их добавит ответственный, они появятся здесь."}</p>
+        </EmptyState>
+      )}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(140px, 1fr))", gap: 16 }}>
         {user && photos.map((photo) => <figure key={`${user.id}:${photo.id}`} style={{ margin: 0 }}>
           <PhotoImage photo={photo} userId={user.id} thumbnail onOpen={() => setSelectedId(photo.id)} />
