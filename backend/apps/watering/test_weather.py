@@ -44,14 +44,15 @@ class ForecastTests(SimpleTestCase):
                 heat_interval(days, 25)
 
     @patch("apps.watering.weather.urlopen")
-    def test_three_days_after_today(self, request):
+    def test_full_window_returned(self, request):
         data = response_data()
         request.return_value = self.response(data)
         result = forecast(44.72, 37.77)
-        self.assertEqual([day.date.isoformat() for day in result], data["daily"]["time"][6:9])
-        self.assertEqual(result[0].temperature_max, 13)
-        self.assertEqual(result[0].temperature_mean, 8)
-        self.assertEqual(result[1].precipitation_mm, 2.0)
+        # Всё окно: 5 прошедших суток, сегодня и 4 будущих — по порядку дат.
+        self.assertEqual([day.date.isoformat() for day in result], data["daily"]["time"])
+        self.assertEqual(result[0].temperature_mean, 5)
+        self.assertEqual(result[5].temperature_max, 12)
+        self.assertEqual(result[6].temperature_max, 13)
         params = parse_qs(urlparse(request.call_args.args[0]).query)
         self.assertEqual(params["timezone"], ["Europe/Moscow"])
         self.assertEqual(params["latitude"], ["44.72"])
