@@ -40,7 +40,7 @@ def heat_interval(interval_days: int, temperature_mean: float) -> int:
 def forecast(
     latitude: float, longitude: float, *, timezone_name: str = "Europe/Moscow"
 ) -> list[WeatherDay]:
-    """Три дня начиная с завтрашнего, в указанном часовом поясе."""
+    """Три дня начиная с завтрашнего; у Open-Meteo также запрашиваются 5 прошедших суток."""
     if not (math.isfinite(latitude) and -90 <= latitude <= 90):
         raise WeatherError("Некорректная широта растения.")
     if not (math.isfinite(longitude) and -180 <= longitude <= 180):
@@ -56,6 +56,9 @@ def forecast(
         "longitude": longitude,
         "timezone": timezone_name,
         "forecast_days": 5,
+        # 5 прошедших суток: в ответе они идут перед прогнозными,
+        # ожидаемая длина колонок ниже — 11 (5 + сегодня + 5).
+        "past_days": 5,
         "daily": (
             "weather_code,temperature_2m_min,temperature_2m_max,"
             "temperature_2m_mean,precipitation_sum"
@@ -74,7 +77,8 @@ def forecast(
             "temperature_2m_mean", "precipitation_sum",
         )
         columns = [daily[key] for key in keys]
-        if any(not isinstance(column, list) or len(column) != 5 for column in columns):
+        # 5 прошедших + сегодня + 5 прогнозных суток = 11 значений в колонке.
+        if any(not isinstance(column, list) or len(column) != 11 for column in columns):
             raise ValueError("invalid forecast columns")
         result = []
         for day, code, minimum, maximum, mean, rain in zip(*columns, strict=True):

@@ -14,15 +14,17 @@ from .weather import WeatherError, forecast, heat_interval
 
 
 def response_data():
+    # 11 суток, как отдаёт Open-Meteo с past_days=5: 5 прошедших + сегодня
+    # + 5 прогнозных; forecast() возвращает только today+1..today+3.
     today = datetime.now(ZoneInfo("Europe/Moscow")).date()
     return {
         "daily": {
-            "time": [(today + timedelta(days=i)).isoformat() for i in range(5)],
-            "weather_code": [0, 1, 2, 3, 0],
-            "temperature_2m_min": [1, 2, 3, 4, 5],
-            "temperature_2m_max": [10, 11, 12, 13, 14],
-            "temperature_2m_mean": [5, 6, 7, 8, 9],
-            "precipitation_sum": [0, 0.2, 1.5, 0, 0],
+            "time": [(today + timedelta(days=i)).isoformat() for i in range(-5, 6)],
+            "weather_code": [0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2],
+            "temperature_2m_min": [-1, 0, 1, 2, 3, 1, 2, 3, 4, 5, 6],
+            "temperature_2m_max": [10, 11, 12, 13, 14, 11, 12, 13, 14, 15, 16],
+            "temperature_2m_mean": [5, 6, 7, 8, 9, 6, 7, 8, 9, 10, 11],
+            "precipitation_sum": [0, 0.2, 1.5, 0, 0, 0.1, 0.3, 2.0, 0, 0, 0.5],
         }
     }
 
@@ -45,13 +47,15 @@ class ForecastTests(SimpleTestCase):
         data = response_data()
         request.return_value = self.response(data)
         result = forecast(44.72, 37.77)
-        self.assertEqual([day.date.isoformat() for day in result], data["daily"]["time"][1:4])
-        self.assertEqual(result[0].temperature_max, 11)
-        self.assertEqual(result[0].temperature_mean, 6)
-        self.assertEqual(result[1].precipitation_mm, 1.5)
+        self.assertEqual([day.date.isoformat() for day in result], data["daily"]["time"][6:9])
+        self.assertEqual(result[0].temperature_max, 12)
+        self.assertEqual(result[0].temperature_mean, 7)
+        self.assertEqual(result[1].precipitation_mm, 2.0)
         params = parse_qs(urlparse(request.call_args.args[0]).query)
         self.assertEqual(params["timezone"], ["Europe/Moscow"])
         self.assertEqual(params["latitude"], ["44.72"])
+        self.assertEqual(params["past_days"], ["5"])
+        self.assertEqual(params["forecast_days"], ["5"])
         self.assertEqual(request.call_args.kwargs["timeout"], 10)
 
     @patch("apps.watering.weather.urlopen", side_effect=URLError("offline"))
