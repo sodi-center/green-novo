@@ -12,7 +12,7 @@ import {
 import { IonReactRouter } from "@ionic/react-router";
 import { bookOutline, leafOutline, peopleOutline, personOutline, schoolOutline, waterOutline } from "ionicons/icons";
 import { useEffect } from "react";
-import { Navigate, Route } from "react-router-dom";
+import { Navigate, Route, useLocation } from "react-router-dom";
 
 import { LoginPage } from "../features/auth/pages/LoginPage";
 import { SchoolDetailPage } from "../features/auth/pages/SchoolDetailPage";
@@ -43,90 +43,103 @@ setupIonicReact({ mode: "md" });
 
 export function App() {
   const bootstrap = useAuthStore((state) => state.bootstrap);
-  const user = useAuthStore((state) => state.user);
-  const schedules = useSchedules();
-  const wateringToday = schedules.data?.filter((item) => item.status === "watering_today").length ?? 0;
   useEffect(() => {
     void bootstrap();
   }, [bootstrap]);
-
-  const isStaff = user?.role === "teacher" || user?.role === "admin";
 
   return (
     <IonApp>
       <IonReactRouter>
         <IonRouterOutlet>
-          <Route path="/map" element={<PublicMapPage />} />
-          <Route path="/public/plants/:id" element={<PublicPlantPage />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register/teacher" element={<TeacherRegisterPage />} />
           <Route path="/register/student/:inviteUuid" element={<StudentRegisterPage />} />
-          <Route
-            path="*"
-            element={
-              <ProtectedRoute>
-                <IonTabs>
-                  <IonRouterOutlet>
-                    <Route path="/plants" element={<PlantsPage />} />
-                    <Route path="/plants/new" element={<PlantFormPage />} />
-                    <Route path="/plants/requests" element={<PlantRequestsPage />} />
-                    <Route path="/plants/requests/new" element={<PlantRequestFormPage />} />
-                    <Route path="/plants/:id/edit" element={<PlantFormPage />} />
-                    <Route path="/plants/:id" element={<PlantDetailPage />} />
-                    
-                    {/* Маршрут полива (от команды 2) */}
-                    <Route path="/watering" element={<LiveWateringPage />} />
-                    
-                    {/* АВТОМАТИЧЕСКИЙ РОУТИНГ ДЛЯ ДНЕВНИКА (от команды 4) */}
-                    <Route path="/diary" element={isStaff ? <TeacherJournalPage /> : <DiaryPage />} />
-                    <Route path="/diary/new" element={isStaff ? <TeacherJournalPage /> : <DiaryFormPage />} />
-                    <Route path="/diary/teacher" element={isStaff ? <TeacherJournalPage /> : <DiaryPage />} />
-
-                    <Route path="/teachers" element={<TeachersPage />} />
-                    <Route path="/teachers/:id" element={<TeacherDetailPage />} />
-                    <Route path="/schools" element={<SchoolsPage />} />
-                    <Route path="/schools/:id" element={<SchoolDetailPage />} />
-                    <Route path="/profile" element={<ProfilePage />} />
-                    <Route path="/" element={<Navigate to="/plants" replace />} />
-                  </IonRouterOutlet>
-
-                  <IonTabBar slot="bottom">
-                    <IonTabButton tab="plants" href="/plants">
-                      <IonIcon aria-hidden="true" icon={leafOutline} />
-                      <IonLabel>Растения</IonLabel>
-                    </IonTabButton>
-                    <IonTabButton tab="watering" href="/watering">
-                      <IonIcon aria-hidden="true" icon={waterOutline} />
-                      <IonLabel>Полив</IonLabel>
-                      {wateringToday > 0 && <IonBadge color="danger">{wateringToday}</IonBadge>}
-                    </IonTabButton>
-                    <IonTabButton tab="diary" href="/diary">
-                      <IonIcon aria-hidden="true" icon={bookOutline} />
-                      <IonLabel>Дневник</IonLabel>
-                    </IonTabButton>
-                    {isStaff && (
-                      <IonTabButton tab="teachers" href="/teachers">
-                        <IonIcon aria-hidden="true" icon={peopleOutline} />
-                        <IonLabel>Учителя</IonLabel>
-                      </IonTabButton>
-                    )}
-                    {isStaff && (
-                      <IonTabButton tab="schools" href="/schools">
-                        <IonIcon aria-hidden="true" icon={schoolOutline} />
-                        <IonLabel>Школы</IonLabel>
-                      </IonTabButton>
-                    )}
-                    <IonTabButton tab="profile" href="/profile">
-                      <IonIcon aria-hidden="true" icon={personOutline} />
-                      <IonLabel>Профиль</IonLabel>
-                    </IonTabButton>
-                  </IonTabBar>
-                </IonTabs>
-              </ProtectedRoute>
-            }
-          />
+          <Route path="*" element={<AppTabs />} />
         </IonRouterOutlet>
       </IonReactRouter>
     </IonApp>
+  );
+}
+
+/**
+ * Все маршруты, кроме логина/регистрации, живут внутри вкладок: IonTabs смонтирован
+ * один раз и больше не размонтируется. Раньше /map и /public/* были соседями
+ * wildcard-маршрута с IonTabs в корневом IonRouterOutlet — при возврате из карты
+ * Ionic оставлял в DOM «мёртвую» копию вкладок, и клики по таббару переставали
+ * переключать страницы (помогала только перезагрузка).
+ */
+function AppTabs() {
+  const location = useLocation();
+  const user = useAuthStore((state) => state.user);
+  const schedules = useSchedules();
+  const wateringToday = schedules.data?.filter((item) => item.status === "watering_today").length ?? 0;
+  const isStaff = user?.role === "teacher" || user?.role === "admin";
+  // Публичные зоны без кабинета: таббар не показываем.
+  const hideTabBar = location.pathname === "/map" || location.pathname.startsWith("/public");
+
+  return (
+    <IonTabs>
+      <IonRouterOutlet>
+        {/* Публичные страницы карты — без входа (попадают в тот же outlet, чтобы
+            не размонтировать IonTabs при переходе в кабинет и обратно) */}
+        <Route path="/map" element={<PublicMapPage />} />
+        <Route path="/public/plants/:id" element={<PublicPlantPage />} />
+
+        <Route path="/plants" element={<ProtectedRoute><PlantsPage /></ProtectedRoute>} />
+        <Route path="/plants/new" element={<ProtectedRoute><PlantFormPage /></ProtectedRoute>} />
+        <Route path="/plants/requests" element={<ProtectedRoute><PlantRequestsPage /></ProtectedRoute>} />
+        <Route path="/plants/requests/new" element={<ProtectedRoute><PlantRequestFormPage /></ProtectedRoute>} />
+        <Route path="/plants/:id/edit" element={<ProtectedRoute><PlantFormPage /></ProtectedRoute>} />
+        <Route path="/plants/:id" element={<ProtectedRoute><PlantDetailPage /></ProtectedRoute>} />
+
+        {/* Маршрут полива (от команды 2) */}
+        <Route path="/watering" element={<ProtectedRoute><LiveWateringPage /></ProtectedRoute>} />
+
+        {/* АВТОМАТИЧЕСКИЙ РОУТИНГ ДЛЯ ДНЕВНИКА (от команды 4) */}
+        <Route path="/diary" element={<ProtectedRoute>{isStaff ? <TeacherJournalPage /> : <DiaryPage />}</ProtectedRoute>} />
+        <Route path="/diary/new" element={<ProtectedRoute>{isStaff ? <TeacherJournalPage /> : <DiaryFormPage />}</ProtectedRoute>} />
+        <Route path="/diary/teacher" element={<ProtectedRoute>{isStaff ? <TeacherJournalPage /> : <DiaryPage />}</ProtectedRoute>} />
+
+        <Route path="/teachers" element={<ProtectedRoute><TeachersPage /></ProtectedRoute>} />
+        <Route path="/teachers/:id" element={<ProtectedRoute><TeacherDetailPage /></ProtectedRoute>} />
+        <Route path="/schools" element={<ProtectedRoute><SchoolsPage /></ProtectedRoute>} />
+        <Route path="/schools/:id" element={<ProtectedRoute><SchoolDetailPage /></ProtectedRoute>} />
+        <Route path="/profile" element={<ProtectedRoute><ProfilePage /></ProtectedRoute>} />
+        <Route path="/" element={<Navigate to="/plants" replace />} />
+        <Route path="*" element={<Navigate to="/plants" replace />} />
+      </IonRouterOutlet>
+
+      <IonTabBar slot="bottom" className={hideTabBar ? "ion-hide" : undefined}>
+        <IonTabButton tab="plants" href="/plants">
+          <IonIcon aria-hidden="true" icon={leafOutline} />
+          <IonLabel>Растения</IonLabel>
+        </IonTabButton>
+        <IonTabButton tab="watering" href="/watering">
+          <IonIcon aria-hidden="true" icon={waterOutline} />
+          <IonLabel>Полив</IonLabel>
+          {wateringToday > 0 && <IonBadge color="danger">{wateringToday}</IonBadge>}
+        </IonTabButton>
+        <IonTabButton tab="diary" href="/diary">
+          <IonIcon aria-hidden="true" icon={bookOutline} />
+          <IonLabel>Дневник</IonLabel>
+        </IonTabButton>
+        {isStaff && (
+          <IonTabButton tab="teachers" href="/teachers">
+            <IonIcon aria-hidden="true" icon={peopleOutline} />
+            <IonLabel>Учителя</IonLabel>
+          </IonTabButton>
+        )}
+        {isStaff && (
+          <IonTabButton tab="schools" href="/schools">
+            <IonIcon aria-hidden="true" icon={schoolOutline} />
+            <IonLabel>Школы</IonLabel>
+          </IonTabButton>
+        )}
+        <IonTabButton tab="profile" href="/profile">
+          <IonIcon aria-hidden="true" icon={personOutline} />
+          <IonLabel>Профиль</IonLabel>
+        </IonTabButton>
+      </IonTabBar>
+    </IonTabs>
   );
 }
