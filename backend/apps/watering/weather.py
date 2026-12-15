@@ -56,8 +56,9 @@ def forecast(
         "longitude": longitude,
         "timezone": timezone_name,
         "forecast_days": 5,
-        # 5 прошедших суток: в ответе они идут перед прогнозными,
-        # ожидаемая длина колонок ниже — 11 (5 + сегодня + 5).
+        # 5 прошедших суток идут в ответе перед прогнозными. forecast_days
+        # у Open-Meteo включает сегодня, поэтому колонка — 10 значений
+        # (5 прошлых + 5 с сегодняшнего), см. проверку ниже.
         "past_days": 5,
         "daily": (
             "weather_code,temperature_2m_min,temperature_2m_max,"
@@ -77,8 +78,8 @@ def forecast(
             "temperature_2m_mean", "precipitation_sum",
         )
         columns = [daily[key] for key in keys]
-        # 5 прошедших + сегодня + 5 прогнозных суток = 11 значений в колонке.
-        if any(not isinstance(column, list) or len(column) != 11 for column in columns):
+        # past_days=5 и forecast_days=5 (включая сегодня) = 10 значений в колонке.
+        if any(not isinstance(column, list) or len(column) != 10 for column in columns):
             raise ValueError("invalid forecast columns")
         result = []
         for day, code, minimum, maximum, mean, rain in zip(*columns, strict=True):

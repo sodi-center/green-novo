@@ -14,17 +14,18 @@ from .weather import WeatherError, forecast, heat_interval
 
 
 def response_data():
-    # 11 суток, как отдаёт Open-Meteo с past_days=5: 5 прошедших + сегодня
-    # + 5 прогнозных; forecast() возвращает только today+1..today+3.
+    # 10 суток, как отдаёт Open-Meteo с past_days=5 и forecast_days=5
+    # (включая сегодня): 5 прошедших + 5 с сегодняшнего; forecast()
+    # возвращает только today+1..today+3.
     today = datetime.now(ZoneInfo("Europe/Moscow")).date()
     return {
         "daily": {
-            "time": [(today + timedelta(days=i)).isoformat() for i in range(-5, 6)],
-            "weather_code": [0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2],
-            "temperature_2m_min": [-1, 0, 1, 2, 3, 1, 2, 3, 4, 5, 6],
-            "temperature_2m_max": [10, 11, 12, 13, 14, 11, 12, 13, 14, 15, 16],
-            "temperature_2m_mean": [5, 6, 7, 8, 9, 6, 7, 8, 9, 10, 11],
-            "precipitation_sum": [0, 0.2, 1.5, 0, 0, 0.1, 0.3, 2.0, 0, 0, 0.5],
+            "time": [(today + timedelta(days=i)).isoformat() for i in range(-5, 5)],
+            "weather_code": [0, 1, 2, 3, 0, 1, 2, 3, 0, 1],
+            "temperature_2m_min": [-1, 0, 1, 2, 3, 1, 2, 3, 4, 5],
+            "temperature_2m_max": [10, 11, 12, 13, 14, 12, 13, 14, 15, 16],
+            "temperature_2m_mean": [5, 6, 7, 8, 9, 7, 8, 9, 10, 11],
+            "precipitation_sum": [0, 0.2, 1.5, 0, 0, 0.1, 0.3, 2.0, 0, 0],
         }
     }
 
@@ -48,8 +49,8 @@ class ForecastTests(SimpleTestCase):
         request.return_value = self.response(data)
         result = forecast(44.72, 37.77)
         self.assertEqual([day.date.isoformat() for day in result], data["daily"]["time"][6:9])
-        self.assertEqual(result[0].temperature_max, 12)
-        self.assertEqual(result[0].temperature_mean, 7)
+        self.assertEqual(result[0].temperature_max, 13)
+        self.assertEqual(result[0].temperature_mean, 8)
         self.assertEqual(result[1].precipitation_mm, 2.0)
         params = parse_qs(urlparse(request.call_args.args[0]).query)
         self.assertEqual(params["timezone"], ["Europe/Moscow"])
