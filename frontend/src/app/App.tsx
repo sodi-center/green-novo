@@ -11,7 +11,7 @@ import {
 } from "@ionic/react";
 import { IonReactRouter } from "@ionic/react-router";
 import { bookOutline, leafOutline, peopleOutline, personOutline, schoolOutline, waterOutline } from "ionicons/icons";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Navigate, Route, useLocation } from "react-router-dom";
 
 import { LoginPage } from "../features/auth/pages/LoginPage";
@@ -41,34 +41,7 @@ import { ProtectedRoute, StaffRoute } from "./ProtectedRoute";
 // без конфига Ionic сам выбирает режим по платформе (на iPhone — iOS-стиль).
 setupIonicReact({ mode: "md" });
 
-// Маршруты верхнего уровня вне кабинета (IonTabs). Держать синхронно со списком
-// Route перед catchall "*" ниже: IonRouterOutlet не размонтирует покинутые
-// страницы, а держит их в стеке для жеста «назад». Поэтому у авторизованного
-// пользователя, пришедшего из кабинета, IonTabs продолжает рендериться в фоне
-// вместе с публичной страницей — и catchall табов без этого списка перехватывал
-// бы /map и прочие внешние пути, отбрасывая пользователя на /plants. Публичная
-// страница размонтировалась на полпути, а браузер отменял её in-flight запросы
-// (в Firefox — NS_BINDING_ABORTED у GET /api/v1/plants/map/).
-const nonTabRoutePatterns = [
-  "/map",
-  "/public/plants/:id",
-  "/login",
-  "/register/teacher",
-  "/register/student/:inviteUuid",
-];
-
-/**
- * Запасной маршрут кабинета: неизвестный внутренний путь → /plants.
- * Внешние (публичные) пути не перехватываем — см. комментарий выше.
- */
-function TabsCatchallRedirect() {
-  const { pathname } = useLocation();
-  if (nonTabRoutePatterns.some((pattern) => matchPath(pattern, pathname))) return null;
-  return <Navigate to="/plants" replace />;
-}
-
 export function App() {
-  const [wateringTabPress, setWateringTabPress] = useState(0);
   const bootstrap = useAuthStore((state) => state.bootstrap);
   useEffect(() => {
     void bootstrap();
@@ -94,6 +67,11 @@ export function App() {
  * wildcard-маршрута с IonTabs в корневом IonRouterOutlet — при возврате из карты
  * Ionic оставлял в DOM «мёртвую» копию вкладок, и клики по таббару переставали
  * переключать страницы (помогала только перезагрузка).
+ *
+ * Сюда же переехала проблема catchall из предыдущей структуры: wildcard "*" ниже
+ * перехватывает только неизвестные пути — /map и /public/* объявлены раньше него,
+ * поэтому публичные страницы не отбрасываются на /plants и их запросы не отменяются
+ * на полпути (NS_BINDING_ABORTED у GET /api/v1/plants/map/ в Firefox).
  */
 function AppTabs() {
   const location = useLocation();
@@ -103,6 +81,8 @@ function AppTabs() {
   const isStaff = user?.role === "teacher" || user?.role === "admin";
   // Публичные зоны без кабинета: таббар не показываем.
   const hideTabBar = location.pathname === "/map" || location.pathname.startsWith("/public");
+  // Команда 2: перезагрузка живой страницы полива по каждому клику на вкладку.
+  const [wateringTabPress, setWateringTabPress] = useState(0);
 
   return (
     <IonTabs>
@@ -120,17 +100,17 @@ function AppTabs() {
         <Route path="/plants/:id" element={<ProtectedRoute><PlantDetailPage /></ProtectedRoute>} />
 
         {/* Маршрут полива (от команды 2) */}
-        <Route path="/watering" element={<ProtectedRoute><LiveWateringPage /></ProtectedRoute>} />
+        <Route path="/watering" element={<ProtectedRoute><LiveWateringPage tabPress={wateringTabPress} /></ProtectedRoute>} />
 
         {/* АВТОМАТИЧЕСКИЙ РОУТИНГ ДЛЯ ДНЕВНИКА (от команды 4) */}
         <Route path="/diary" element={<ProtectedRoute>{isStaff ? <TeacherJournalPage /> : <DiaryPage />}</ProtectedRoute>} />
         <Route path="/diary/new" element={<ProtectedRoute>{isStaff ? <TeacherJournalPage /> : <DiaryFormPage />}</ProtectedRoute>} />
         <Route path="/diary/teacher" element={<ProtectedRoute>{isStaff ? <TeacherJournalPage /> : <DiaryPage />}</ProtectedRoute>} />
 
-        <Route path="/teachers" element={<ProtectedRoute><TeachersPage /></ProtectedRoute>} />
-        <Route path="/teachers/:id" element={<ProtectedRoute><TeacherDetailPage /></ProtectedRoute>} />
-        <Route path="/schools" element={<ProtectedRoute><SchoolsPage /></ProtectedRoute>} />
-        <Route path="/schools/:id" element={<ProtectedRoute><SchoolDetailPage /></ProtectedRoute>} />
+        <Route path="/teachers" element={<StaffRoute><TeachersPage /></StaffRoute>} />
+        <Route path="/teachers/:id" element={<StaffRoute><TeacherDetailPage /></StaffRoute>} />
+        <Route path="/schools" element={<StaffRoute><SchoolsPage /></StaffRoute>} />
+        <Route path="/schools/:id" element={<StaffRoute><SchoolDetailPage /></StaffRoute>} />
         <Route path="/profile" element={<ProtectedRoute><ProfilePage /></ProtectedRoute>} />
         <Route path="/" element={<Navigate to="/plants" replace />} />
         <Route path="*" element={<Navigate to="/plants" replace />} />
@@ -141,7 +121,7 @@ function AppTabs() {
           <IonIcon aria-hidden="true" icon={leafOutline} />
           <IonLabel>Растения</IonLabel>
         </IonTabButton>
-        <IonTabButton tab="watering" href="/watering">
+        <IonTabButton tab="watering" href="/watering" onClick={() => setWateringTabPress((count) => count + 1)}>
           <IonIcon aria-hidden="true" icon={waterOutline} />
           <IonLabel>Полив</IonLabel>
           {wateringToday > 0 && <IonBadge color="danger">{wateringToday}</IonBadge>}
