@@ -1,6 +1,6 @@
 import { IonSpinner, useIonRouter } from "@ionic/react";
 import type { ReactNode } from "react";
-import { useEffect } from "react";
+import { useLayoutEffect } from "react";
 import { Navigate } from "react-router-dom";
 
 import { useAuthStore } from "../shared/stores/auth";
@@ -10,7 +10,11 @@ export function ProtectedRoute({ children }: { children: ReactNode }) {
   const status = useAuthStore((state) => state.status);
   const router = useIonRouter();
 
-  useEffect(() => {
+  // useLayoutEffect, а не useEffect: редирект гостя должен успеть смонтировать
+  // страницу логина до отрисовки браузером коммита, в котором защищённая
+  // страница уже вернула null, — иначе экран на кадр-два остаётся пустым
+  // (например, при истечении сессии: 401 → status=guest).
+  useLayoutEffect(() => {
     if (status === "guest") router.navigateRoot("/login");
   }, [status, router]);
 
