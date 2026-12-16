@@ -9,6 +9,7 @@ import {
   IonPage,
   IonToolbar,
   useIonAlert,
+  useIonRouter,
 } from "@ionic/react";
 import { logOutOutline, personOutline, schoolOutline } from "ionicons/icons";
 
@@ -23,7 +24,18 @@ import { useAuthStore } from "../../../shared/stores/auth";
 export function ProfilePage() {
   const user = useAuthStore((state) => state.user);
   const logout = useAuthStore((state) => state.logout);
+  const router = useIonRouter();
   const [confirmLogout] = useIonAlert();
+
+  // Сначала редирект на логин, затем сброс состояния: оба обновления попадают
+  // в один коммит React — страница логина монтируется одновременно с
+  // размонтированием профиля. Если сначала сбросить состояние, профиль
+  // размонтируется отдельным коммитом и до монтирования логина экран на
+  // кадр-два остаётся пустым («моргание» при выходе).
+  const confirmLogoutAction = () => {
+    router.navigateRoot("/login");
+    logout();
+  };
 
   const askLogout = () =>
     void confirmLogout({
@@ -31,7 +43,7 @@ export function ProfilePage() {
       message: "Выйти из системы?",
       buttons: [
         { text: "Отмена", role: "cancel" },
-        { text: "Выйти", role: "destructive", handler: logout },
+        { text: "Выйти", role: "destructive", handler: confirmLogoutAction },
       ],
     });
 

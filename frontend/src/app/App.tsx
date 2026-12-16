@@ -50,7 +50,14 @@ export function App() {
   return (
     <IonApp>
       <IonReactRouter>
-        <IonRouterOutlet>
+        {/* animated={false}: все внутренние переходы (вкладки, карта) для корневого
+            outlet — это same-view переходы wildcard-маршрута, и на анимированном
+            режиме Ionic клонирует весь контейнер вкладок: мёртвая копия страницы
+            ложится поверх и закрывает собой всю анимацию до конца кадра, а затем
+            убирается рывком («моргание» при логине/логауте/открытии карты).
+            Мгновенная подмена без анимации лишена этих промежуточных кадров;
+            живые переходы остаются у табового outlet внутри AppTabs. */}
+        <IonRouterOutlet animated={false}>
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register/teacher" element={<TeacherRegisterPage />} />
           <Route path="/register/student/:inviteUuid" element={<StudentRegisterPage />} />
