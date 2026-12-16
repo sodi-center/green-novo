@@ -8,7 +8,7 @@
 
 | Job | Действия |
 |---|---|
-| `backend` | на хосте: `git pull --ff-only` → pip из `backend/requirements/prod.txt` → `migrate` → `collectstatic` → `systemctl restart` → smoke-проверка `/healthz/` (10 попыток по 2 с) |
+| `backend` | на хосте: `git pull --ff-only` → pip из `backend/requirements/prod.txt` → `migrate` → `createcachetable` → `collectstatic` → `systemctl restart` → smoke-проверка `/healthz/` (10 попыток по 2 с) |
 | `frontend` | сборка Vite на runner'е → артефакт `frontend-dist` |
 | `deploy-frontend` | двухпроходный rsync артефакта в каталог nginx: сначала hashed-ассеты без удаления, затем `index.html`/`sw.js`; отдельная зачистка hashed-файлов старше `FRONTEND_ASSET_RETENTION_DAYS` |
 | `bot` | только при `DEPLOY_BOT=true`: обновление кода, pip, рестарт юнита бота |

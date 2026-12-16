@@ -1,10 +1,13 @@
 import secrets
 
+from django.conf import settings
 from django.contrib.auth.password_validation import validate_password
 from django.core.cache import cache
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Q
+from django.utils import timezone
+from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import status
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.generics import RetrieveUpdateAPIView
@@ -17,6 +20,7 @@ from rest_framework_simplejwt.views import TokenObtainPairView
 from core.permissions import IsServiceToken
 
 from .models import (
+    BotGrant,
     ClassMembership,
     School,
     SchoolClass,
@@ -26,6 +30,7 @@ from .models import (
     User,
 )
 from .serializers import (
+    BotExchangeResultSerializer,
     BotExchangeSerializer,
     BotLinkCodeSerializer,
     ClassCreateSerializer,
@@ -39,6 +44,13 @@ from .serializers import (
     TeacherRegistrationSerializer,
     UserSerializer,
     user_repr,
+)
+
+SERVICE_TOKEN_PARAMETER = OpenApiParameter(
+    name="X-Service-Token",
+    location=OpenApiParameter.HEADER,
+    required=True,
+    description="Сервисный токен доверенного сервиса (бот Max), settings.SERVICE_TOKEN.",
 )
 
 LINK_CODE_TTL_SECONDS = 600  # 10 минут на привязку
@@ -1037,11 +1049,16 @@ class BotLinkCodeView(APIView):
     аккаунта Max к текущему пользователю платформы.
 
     Код живёт LINK_CODE_TTL_SECONDS и хранится в кэше Django
-    (для продакшена кэш переключается на Redis в настройках).
+    (DatabaseCache — таблица общая для всех воркеров, см. settings.CACHES).
     """
 
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(
+        request=None,
+        responses={201: BotLinkCodeSerializer},
+        summary="Выдать одноразовый код привязки бота Max",
+    )
     def post(self, request):
         code = f"{secrets.randbelow(1_000_000):06d}"
         cache.set(f"{LINK_CODE_CACHE_PREFIX}{code}", request.user.pk, LINK_CODE_TTL_SECONDS)
@@ -1049,17 +1066,42 @@ class BotLinkCodeView(APIView):
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
 
+class BotUnlinkView(APIView):
+    """
+    DELETE /api/v1/auth/bot/link/ — отвязать бота Max: отозвать все гранты
+    текущего пользователя. Кнопка «Отвязать» в профиле SPA.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(request=None, responses={204: None}, summary="Отвязать бота Max")
+    def delete(self, request):
+        BotGrant.objects.filter(user=request.user, revoked_at__isnull=True).update(
+            revoked_at=timezone.now()
+        )
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
 class BotExchangeView(APIView):
     """
     POST /api/v1/auth/bot/exchange/ — ТОЛЬКО для бота (X-Service-Token).
 
-    Принимает код привязки и возвращает, к какому пользователю платформы
-    он привязан. Код одноразовый: после обмена удаляется из кэша.
+    Принимает код привязки и возвращает пользователя платформы с грантом
+    read-only доступа к его данным (BOT_GRANT_TTL_SECONDS, скользящее
+    продление при каждом чтении). Код одноразовый: после обмена удаляется
+    из кэша. Повторная привязка отзывает предыдущий грант и выдаёт новый.
     """
 
     authentication_classes = []  # авторизация сервисным токеном, не JWT
     permission_classes = [IsServiceToken]
 
+    @extend_schema(
+        request=BotExchangeSerializer,
+        responses={200: BotExchangeResultSerializer, 400: None},
+        parameters=[SERVICE_TOKEN_PARAMETER],
+        auth=[],
+        summary="Обменять код привязки на пользователя и грант доступа",
+    )
     def post(self, request):
         serializer = BotExchangeSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -1073,4 +1115,12 @@ class BotExchangeView(APIView):
             )
         cache.delete(cache_key)
         user = User.objects.get(pk=user_pk)
-        return Response({"user_id": str(user.pk), "username": user.username})
+        grant, token = BotGrant.issue_for(user)
+        result = BotExchangeResultSerializer(
+            {
+                "user_id": user.pk,
+                "username": user.username,
+                "grant": {"token": token, "expires_in": settings.BOT_GRANT_TTL_SECONDS},
+            }
+        )
+        return Response(result.data)

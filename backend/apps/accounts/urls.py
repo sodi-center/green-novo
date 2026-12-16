@@ -7,6 +7,7 @@ from rest_framework_simplejwt.views import (
 from .views import (
     BotExchangeView,
     BotLinkCodeView,
+    BotUnlinkView,
     ClassArchiveView,
     ClassDetailView,
     MeView,
@@ -79,5 +80,6 @@ urlpatterns = [
     path("student-registration/join/", StudentJoinView.as_view(), name="student_join"),
     # Привязка бота Max
     path("bot/link-code/", BotLinkCodeView.as_view(), name="bot_link_code"),
+    path("bot/link/", BotUnlinkView.as_view(), name="bot_unlink"),
     path("bot/exchange/", BotExchangeView.as_view(), name="bot_exchange"),
 ]

@@ -805,3 +805,140 @@ class ReferenceApiTests(APITestCase):
         response = self.client.get(reverse("plant-statuses-list"), **self._auth(self.teacher))
         names = [s["name"] for s in response.data["results"]]
         self.assertIn("Требуется замена", names)
+
+
+class BotGrantPlantsApiTests(APITestCase):
+    """Чтение растений ботом Max по гранту привязки (X-Service-Token + Bearer grant)."""
+
+    def setUp(self):
+        self.admin = make_admin()
+        self.school1 = School.objects.create(name="Школа №1")
+        self.school2 = School.objects.create(name="Школа №2")
+        self.class_7a = SchoolClass.objects.create(school=self.school1, name="7А")
+        self.student = make_student("S0001", school_class=self.class_7a)
+        self.healthy, _, self.species, _ = make_reference()
+        self.draft_plant = make_plant(self.school1, self.healthy)  # черновик своей школы
+        self.foreign_plant = make_plant(
+            self.school2, self.healthy, name="Чужой клён", publication_status="published"
+        )
+
+    def _grant_headers(self, user):
+        """Привязка и обмен кода: заголовки запросов бота с грантом пользователя."""
+        access = AccessToken.for_user(user)
+        link = self.client.post(reverse("bot_link_code"), HTTP_AUTHORIZATION=f"Bearer {access}")
+        assert link.status_code == http_status.HTTP_201_CREATED, link.data
+        with self.settings(SERVICE_TOKEN="svc-token"):
+            exchange = self.client.post(
+                reverse("bot_exchange"),
+                {"code": link.data["code"]},
+                format="json",
+                HTTP_X_SERVICE_TOKEN="svc-token",
+            )
+        assert exchange.status_code == http_status.HTTP_200_OK, exchange.data
+        return {
+            "HTTP_X_SERVICE_TOKEN": "svc-token",
+            "HTTP_AUTHORIZATION": f"Bearer {exchange.data['grant']['token']}",
+        }, exchange.data
+
+    def test_grant_reads_draft_of_own_school(self):
+        """Грант видит неопубликованные растения школы пользователя, полный сериализатор."""
+        headers, data = self._grant_headers(self.student)
+        with self.settings(SERVICE_TOKEN="svc-token"):
+            response = self.client.get(
+                reverse("plants-detail", args=[self.draft_plant.pk]), **headers
+            )
+        self.assertEqual(response.status_code, http_status.HTTP_200_OK, response.data)
+        self.assertEqual(response.data["name"], "Дуб у спортзала")
+        self.assertEqual(response.data["publication_status"], "draft")
+        self.assertEqual(response.data["school"], {"id": self.school1.pk, "name": "Школа №1"})
+
+    def test_grant_scope_matches_user_schools(self):
+        """Растение чужой школы гранту недоступно — как самому пользователю по JWT."""
+        headers, _ = self._grant_headers(self.student)
+        with self.settings(SERVICE_TOKEN="svc-token"):
+            response = self.client.get(
+                reverse("plants-detail", args=[self.foreign_plant.pk]), **headers
+            )
+        self.assertEqual(response.status_code, http_status.HTTP_404_NOT_FOUND)
+
+    def test_grant_is_read_only(self):
+        """Запись под грантом запрещена: бот только читает."""
+        headers, _ = self._grant_headers(self.student)
+        with self.settings(SERVICE_TOKEN="svc-token"):
+            response = self.client.post(
+                reverse("plants-list"),
+                {
+                    "name": "Грант-клён",
+                    "place_description": "Попытка записи",
+                    "planting_date": "2026-12-16T10:00:00Z",
+                    "latitude": 44.72,
+                    "longitude": 37.77,
+                },
+                format="json",
+                **headers,
+            )
+        self.assertEqual(response.status_code, http_status.HTTP_403_FORBIDDEN)
+
+    def test_grant_sliding_renewal(self):
+        """Каждое успешное чтение продлевает грант скользяще (expires_at от текущего момента)."""
+        headers, _ = self._grant_headers(self.student)
+        grant = self.student.bot_grants.get()
+        short = timezone.now() + timedelta(seconds=100)
+        grant.expires_at = short
+        grant.save(update_fields=["expires_at"])
+
+        before = grant.expires_at
+        with self.settings(SERVICE_TOKEN="svc-token"):
+            response = self.client.get(
+                reverse("plants-detail", args=[self.draft_plant.pk]), **headers
+            )
+        self.assertEqual(response.status_code, http_status.HTTP_200_OK)
+        grant.refresh_from_db()
+        self.assertGreater(grant.expires_at, before)
+        self.assertGreater(grant.expires_at, timezone.now() + timedelta(days=29))
+        self.assertIsNotNone(grant.last_used_at)
+
+    def test_expired_grant_unauthorized(self):
+        headers, _ = self._grant_headers(self.student)
+        grant = self.student.bot_grants.get()
+        grant.expires_at = timezone.now() - timedelta(seconds=1)
+        grant.save(update_fields=["expires_at"])
+        with self.settings(SERVICE_TOKEN="svc-token"):
+            response = self.client.get(
+                reverse("plants-detail", args=[self.draft_plant.pk]), **headers
+            )
+        self.assertEqual(response.status_code, http_status.HTTP_401_UNAUTHORIZED)
+
+    def test_revoked_grant_unauthorized(self):
+        """После «Отвязать» грант перестаёт действовать — нужна повторная привязка."""
+        headers, _ = self._grant_headers(self.student)
+        self.student.bot_grants.update(revoked_at=timezone.now())
+        with self.settings(SERVICE_TOKEN="svc-token"):
+            response = self.client.get(
+                reverse("plants-detail", args=[self.draft_plant.pk]), **headers
+            )
+        self.assertEqual(response.status_code, http_status.HTTP_401_UNAUTHORIZED)
+
+    def test_platform_user_id_mismatch_forbidden(self):
+        """X-Platform-User-Id обязан указывать на пользователя гранта."""
+        headers, data = self._grant_headers(self.student)
+        headers["HTTP_X_PLATFORM_USER_ID"] = str(data["user_id"])
+        with self.settings(SERVICE_TOKEN="svc-token"):
+            ok = self.client.get(reverse("plants-detail", args=[self.draft_plant.pk]), **headers)
+            self.assertEqual(ok.status_code, http_status.HTTP_200_OK)
+        headers["HTTP_X_PLATFORM_USER_ID"] = "9999"
+        with self.settings(SERVICE_TOKEN="svc-token"):
+            bad = self.client.get(reverse("plants-detail", args=[self.draft_plant.pk]), **headers)
+        self.assertEqual(bad.status_code, http_status.HTTP_403_FORBIDDEN)
+
+    def test_wrong_service_token_falls_back_to_public(self):
+        """Чужой сервисный токен не активирует грант: запрос идёт как анонимный (публичный)."""
+        _, data = self._grant_headers(self.student)
+        grant_token = data["grant"]["token"]
+        with self.settings(SERVICE_TOKEN="svc-token"):
+            draft = self.client.get(
+                reverse("plants-detail", args=[self.draft_plant.pk]),
+                HTTP_X_SERVICE_TOKEN="wrong-token",
+                HTTP_AUTHORIZATION=f"Bearer {grant_token}",
+            )
+        self.assertEqual(draft.status_code, http_status.HTTP_404_NOT_FOUND)

@@ -1,9 +1,13 @@
+import hashlib
+import secrets
 import uuid
+from datetime import timedelta
 
+from django.conf import settings
 from django.contrib.auth.models import AbstractUser
 from django.contrib.auth.models import UserManager as DjangoUserManager
 from django.core.exceptions import ValidationError
-from django.db import models
+from django.db import models, transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -440,3 +444,69 @@ class ClassMembership(BaseModel):
 
     def __str__(self) -> str:
         return f"{self.student} ({self.school_class})"
+
+
+class BotGrant(models.Model):
+    """
+    Доступ бота Max к данным пользователя платформы (только чтение).
+
+    Выдаётся при обмене одноразового кода привязки (POST /api/v1/auth/bot/exchange/):
+    бот сохраняет у себя пару chat_id -> user_id и токен гранта. Срок действия —
+    BOT_GRANT_TTL_SECONDS (30 суток) со скользящим продлением: при каждом успешном
+    чтении срок отсчитывается заново (BotGrantAuthentication.renew). В БД хранится
+    только SHA-256 хэш токена — сам токен бот получает один раз в ответе exchange.
+    Активный грант у пользователя один: повторная привязка отзывает предыдущие.
+    Отвязка бота (DELETE /api/v1/auth/bot/link/ и «Отвязать» в профиле SPA)
+    отзывает все гранты пользователя.
+    """
+
+    user = models.ForeignKey(
+        User, on_delete=models.CASCADE, related_name="bot_grants", verbose_name="Пользователь"
+    )
+    token_hash = models.CharField("Хэш токена", max_length=64, unique=True, editable=False)
+    expires_at = models.DateTimeField("Действует до", db_index=True)
+    last_used_at = models.DateTimeField("Последнее использование", null=True, blank=True)
+    revoked_at = models.DateTimeField("Отозван", null=True, blank=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="Создано")
+    updated_at = models.DateTimeField(auto_now=True, verbose_name="Обновлено")
+
+    class Meta:
+        verbose_name = "Грант бота"
+        verbose_name_plural = "Гранты бота"
+
+    def __str__(self) -> str:
+        return f"Грант {self.user} (до {self.expires_at:%Y-%m-%d})"
+
+    @staticmethod
+    def hash_token(token: str) -> str:
+        return hashlib.sha256(token.encode()).hexdigest()
+
+    def is_active(self) -> bool:
+        return self.revoked_at is None and self.expires_at > timezone.now()
+
+    @classmethod
+    def issue_for(cls, user: "User") -> tuple["BotGrant", str]:
+        """
+        Выдать новый грант пользователю: активные гранты отзываются,
+        возвращается (грант, токен). Токен показывается только здесь.
+        """
+        token = secrets.token_urlsafe(32)
+        now = timezone.now()
+        with transaction.atomic():
+            cls.objects.filter(user=user, revoked_at__isnull=True).update(revoked_at=now)
+            grant = cls.objects.create(
+                user=user,
+                token_hash=cls.hash_token(token),
+                expires_at=now + timedelta(seconds=settings.BOT_GRANT_TTL_SECONDS),
+            )
+        return grant, token
+
+    def renew(self) -> None:
+        """Скользящее продление: срок действия отсчитывается заново от текущего момента."""
+        self.expires_at = timezone.now() + timedelta(seconds=settings.BOT_GRANT_TTL_SECONDS)
+        self.last_used_at = timezone.now()
+        self.save(update_fields=["expires_at", "last_used_at", "updated_at"])
+
+    def revoke(self) -> None:
+        self.revoked_at = timezone.now()
+        self.save(update_fields=["revoked_at"])

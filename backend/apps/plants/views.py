@@ -15,7 +15,10 @@ from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
-from apps.accounts.models import ClassMembership, School, SchoolMembership, User
+from apps.accounts.authentication import BotGrantAuthentication
+from apps.accounts.models import BotGrant, ClassMembership, School, SchoolMembership, User
+from core.authentication import LenientJWTAuthentication
+from core.permissions import BotGrantReadOnly
 
 from .models import (
     HistoryEntry,
@@ -89,6 +92,9 @@ class PlantViewSet(
 ):
     serializer_class = PlantSerializer
     permission_classes = [IsAuthenticated]
+    # Грант бота Max (X-Service-Token + Bearer grant) наряду с JWT: чтение
+    # от имени пользователя привязки — с его обычным школьным скоупом.
+    authentication_classes = [BotGrantAuthentication, LenientJWTAuthentication]
     filter_backends = [SearchFilter]
     search_fields = ["name", "species__name", "species__latin_name"]
 
@@ -99,6 +105,9 @@ class PlantViewSet(
         )
 
     def get_permissions(self):
+        # Грант бота — только чтение на любом действии (в т.ч. на записи).
+        if isinstance(self.request.auth, BotGrant):
+            return [BotGrantReadOnly()]
         if self.action in ("list", "retrieve"):
             return [AllowAny()]
         return super().get_permissions()

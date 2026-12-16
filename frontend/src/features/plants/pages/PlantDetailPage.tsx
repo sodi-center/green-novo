@@ -5,10 +5,11 @@ import {
 } from "@ionic/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { isAxiosError } from "axios";
-import { timeOutline, warningOutline } from "ionicons/icons";
+import { chatbubblesOutline, timeOutline, warningOutline } from "ionicons/icons";
 import { useState } from "react";
 import { useParams } from "react-router-dom";
 
+import { buildBotLink, requestBotLinkCode } from "../../../shared/api/bot";
 import type { PlantHistoryEntry, UserRef } from "../../../shared/api/types";
 import { EmptyState } from "../../../shared/components/EmptyState";
 import { useAuthStore } from "../../../shared/stores/auth";
@@ -88,6 +89,46 @@ export function PlantDetailPage() {
     message: action === "archive" ? "Карточка исчезнет из активного списка. Её можно будет восстановить." : "Карточка вернётся в активный список с прежним статусом публикации.",
     buttons: [{ text: "Отмена", role: "cancel" }, { text: action === "archive" ? "Архивировать" : "Восстановить", handler: () => { if (!mutation.isPending) mutation.mutate(action); } }],
   });
+  // «Спросить ассистента»: код привязки + вопрос о растении в deep-link бота Max
+  // (link:<code>:ask:<plant_id>:<question>, см. shared/api/bot.ts). Переход в Max
+  // той же вкладкой — window.location внутри колбэка после запроса кода
+  // блокировщиками всплывающих окон не отсекается (в отличие от window.open).
+  const assistant = useMutation({
+    networkMode: "always",
+    mutationFn: async ({ plantId, question }: { plantId: number; question: string }) => {
+      const linkCode = await requestBotLinkCode();
+      return buildBotLink(linkCode.code, { plantId, question });
+    },
+    onSuccess: (link) => { window.location.href = link; },
+    onError: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["plants"] });
+      void toast({ message: "Не удалось получить код привязки. Попробуйте ещё раз.", duration: 2500, color: "danger" });
+    },
+  });
+  const askAssistant = () => {
+    if (!data || assistant.isPending) return;
+    const defaultQuestion = data.species ? `Как ухаживать за «${data.species.name}»?` : "Как ухаживать за этим растением?";
+    void confirm({
+      header: "Спросить ассистента",
+      message: "Вопрос уйдёт боту в Max вместе с кодом привязки аккаунта (аккаунт привяжется автоматически).",
+      inputs: [{ name: "question", type: "text", value: defaultQuestion, placeholder: "Например: как часто поливать?" }],
+      buttons: [
+        { text: "Отмена", role: "cancel" },
+        {
+          text: "Открыть в Max",
+          handler: ({ question }) => {
+            const text = String(question ?? "").trim();
+            if (!text) {
+              void toast({ message: "Введите вопрос", duration: 1500, color: "warning" });
+              return false; // алерт остаётся открытым
+            }
+            assistant.mutate({ plantId: data.id, question: text });
+            return true;
+          },
+        },
+      ],
+    });
+  };
   const data = plant.data;
   const transientError = isAxiosError(plant.error) && (!plant.error.response || plant.error.response.status >= 500);
   const moderationComplete = data?.publication_status === "published";
@@ -126,6 +167,7 @@ export function PlantDetailPage() {
           <IonList inset>{fields.map(([label, value]) => <IonItem key={label}><IonLabel className="ion-text-wrap"><p>{label}</p><h2>{value}</h2></IonLabel></IonItem>)}</IonList>
           <PhotoGallery key={`${user?.id}:${data.id}`} plant={data} />
           <div className="flex flex-col gap-2 py-2">
+            {!data.archived_at && <IonButton fill="outline" disabled={assistant.isPending} onClick={askAssistant}><IonIcon aria-hidden="true" icon={chatbubblesOutline} slot="start" />Спросить ассистента</IonButton>}
             {!data.archived_at && moderationComplete && <ReplacementRequestAction key={`${user?.id}:${data.id}`} plantId={data.id} />}
             {!data.archived_at && (staff || data.publication_status === "draft") && <IonButton fill="outline" routerLink={`/plants/${data.id}/edit`} disabled={mutation.isPending}>Редактировать</IonButton>}
             {!data.archived_at && data.publication_status === "draft" && <IonButton expand="block" disabled={mutation.isPending} onClick={() => mutation.mutate("submit")}>Отправить на модерацию</IonButton>}

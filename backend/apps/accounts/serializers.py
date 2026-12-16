@@ -194,6 +194,21 @@ class BotLinkCodeSerializer(serializers.Serializer):
     ttl_seconds = serializers.IntegerField(read_only=True)
 
 
+class BotGrantSerializer(serializers.Serializer):
+    """Грант бота: opaque-токен (показывается один раз) и срок действия в секундах."""
+
+    token = serializers.CharField(read_only=True)
+    expires_in = serializers.IntegerField(read_only=True)
+
+
+class BotExchangeResultSerializer(serializers.Serializer):
+    """Ответ exchange: пользователь платформы и грант read-only доступа к его данным."""
+
+    user_id = serializers.IntegerField(read_only=True)
+    username = serializers.CharField(read_only=True)
+    grant = BotGrantSerializer(read_only=True)
+
+
 class BotExchangeSerializer(serializers.Serializer):
     """Вход для бота: обмен кода привязки на данные пользователя платформы."""
 

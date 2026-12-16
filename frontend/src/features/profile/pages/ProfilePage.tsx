@@ -10,9 +10,12 @@ import {
   IonToolbar,
   useIonAlert,
   useIonRouter,
+  useIonToast,
 } from "@ionic/react";
-import { logOutOutline, personOutline, schoolOutline } from "ionicons/icons";
+import { useMutation } from "@tanstack/react-query";
+import { chatbubblesOutline, logOutOutline, personOutline, removeCircleOutline, schoolOutline } from "ionicons/icons";
 
+import { buildBotLink, requestBotLinkCode, unlinkBot } from "../../../shared/api/bot";
 import { EmptyState } from "../../../shared/components/EmptyState";
 import { SectionTitle } from "../../../shared/components/SectionTitle";
 import { useAuthStore } from "../../../shared/stores/auth";
@@ -25,7 +28,8 @@ export function ProfilePage() {
   const user = useAuthStore((state) => state.user);
   const logout = useAuthStore((state) => state.logout);
   const router = useIonRouter();
-  const [confirmLogout] = useIonAlert();
+  const [confirm] = useIonAlert();
+  const [toast] = useIonToast();
 
   // Сначала редирект на логин, затем сброс состояния: оба обновления попадают
   // в один коммит React — страница логина монтируется одновременно с
@@ -38,12 +42,63 @@ export function ProfilePage() {
   };
 
   const askLogout = () =>
-    void confirmLogout({
+    void confirm({
       header: "Выход",
       message: "Выйти из системы?",
       buttons: [
         { text: "Отмена", role: "cancel" },
         { text: "Выйти", role: "destructive", handler: confirmLogoutAction },
+      ],
+    });
+
+  const linkCode = useMutation({
+    mutationFn: requestBotLinkCode,
+    onSuccess: ({ code, ttl_seconds }) => {
+      void confirm({
+        header: "Код привязки бота",
+        message:
+          `Ваш код: ${code} — действует ${Math.round(ttl_seconds / 60)} мин. ` +
+          "«Открыть в Max» привяжет аккаунт автоматически; код можно ввести боту и вручную.",
+        buttons: [
+          {
+            text: "Скопировать код",
+            handler: () => {
+              void navigator.clipboard.writeText(code);
+              void toast({ message: "Код скопирован", duration: 1500, color: "primary" });
+              return false; // алерт остаётся открытым
+            },
+          },
+          { text: "Открыть в Max", handler: () => { window.location.href = buildBotLink(code); } },
+          { text: "Закрыть", role: "cancel" },
+        ],
+      });
+    },
+    onError: () => {
+      void toast({
+        message: "Не удалось получить код привязки. Проверьте соединение и попробуйте ещё раз.",
+        duration: 2500,
+        color: "danger",
+      });
+    },
+  });
+
+  const unlink = useMutation({
+    mutationFn: unlinkBot,
+    onSuccess: () => {
+      void toast({ message: "Бот Max отвязан", duration: 2500, color: "success" });
+    },
+    onError: () => {
+      void toast({ message: "Не удалось отвязать бота", duration: 2500, color: "danger" });
+    },
+  });
+
+  const askUnlink = () =>
+    void confirm({
+      header: "Отвязать бота",
+      message: "Бот потеряет доступ к данным вашей учётной записи. Привязать можно будет заново в любое время.",
+      buttons: [
+        { text: "Отмена", role: "cancel" },
+        { text: "Отвязать", role: "destructive", handler: () => unlink.mutate() },
       ],
     });
 
@@ -98,6 +153,26 @@ export function ProfilePage() {
                 </IonItem>
               ))}
             </IonList>
+
+            <IonButton
+              expand="block"
+              fill="outline"
+              disabled={linkCode.isPending}
+              onClick={() => linkCode.mutate()}
+            >
+              <IonIcon aria-hidden="true" icon={chatbubblesOutline} slot="start" />
+              Ассистент в Max: привязать
+            </IonButton>
+            <IonButton
+              expand="block"
+              fill="outline"
+              color="medium"
+              disabled={unlink.isPending}
+              onClick={askUnlink}
+            >
+              <IonIcon aria-hidden="true" icon={removeCircleOutline} slot="start" />
+              Отвязать бота
+            </IonButton>
 
             <IonButton expand="block" color="danger" onClick={askLogout}>
               <IonIcon aria-hidden="true" icon={logOutOutline} slot="start" />
