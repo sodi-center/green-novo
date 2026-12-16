@@ -93,7 +93,7 @@ export const DiaryFormPage = () => {
   // Может ли текущий пользователь редактировать
   const canEdit = !isEdit
     || user?.role === 'admin'
-    || (entryQuery.data && user && entryQuery.data.author_student === user.id);
+    || (entryQuery.data && user && String(entryQuery.data.author_student) === String(user.id));
 
   const handlePhoto = async (file: File | undefined) => {
     if (!file) return;
