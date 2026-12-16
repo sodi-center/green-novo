@@ -1,5 +1,5 @@
 from django.conf import settings
-from rest_framework.permissions import BasePermission
+from rest_framework.permissions import SAFE_METHODS, BasePermission
 
 
 class IsOwner(BasePermission):
@@ -7,6 +7,22 @@ class IsOwner(BasePermission):
 
     def has_object_permission(self, request, view, obj):
         return getattr(obj, "owner_id", None) == request.user.id
+
+
+class BotGrantReadOnly(BasePermission):
+    """
+    Запросы с грантом бота Max (request.auth — accounts.BotGrant) — только чтение.
+
+    Бот не меняет растения, полив и дневник: запись под грантом запрещена.
+    """
+
+    message = "Доступ бота по гранту — только чтение."
+
+    def has_permission(self, request, view):
+        return request.method in SAFE_METHODS
+
+    def has_object_permission(self, request, view, obj):
+        return request.method in SAFE_METHODS
 
 
 class IsServiceToken(BasePermission):

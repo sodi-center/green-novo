@@ -17,6 +17,7 @@ env = environ.Env(
     DJANGO_ALLOWED_HOSTS=(list, ["localhost", "127.0.0.1"]),
     CORS_ALLOWED_ORIGINS=(list, ["http://localhost:5173"]),
     SERVICE_TOKEN=(str, ""),
+    BOT_GRANT_TTL_SECONDS=(int, 60 * 60 * 24 * 30),
 )
 # .env лежит в корне монорепозитория; отсутствие файла — не ошибка.
 environ.Env.read_env(BASE_DIR.parent / ".env")
@@ -81,6 +82,17 @@ DATABASES = {
     }
 }
 
+# Кэш (одноразовые коды привязки бота и др.) — в БД, а не в памяти процесса:
+# в продакшене несколько воркеров gunicorn, у locmem данные не общие
+# (код, выданный одним воркером, не находился бы другим). Таблица создаётся
+# командой createcachetable (docs/07-deploy.md).
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.db.DatabaseCache",
+        "LOCATION": "django_cache",
+    }
+}
+
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
     {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
@@ -125,6 +137,8 @@ SIMPLE_JWT = {
 
 # Сервисный токен для доверенных сервисов (бот Max): заголовок X-Service-Token.
 SERVICE_TOKEN = env("SERVICE_TOKEN")
+# Срок действия гранта бота (30 суток) со скользящим продлением при каждом чтении.
+BOT_GRANT_TTL_SECONDS = env("BOT_GRANT_TTL_SECONDS")
 
 CORS_ALLOWED_ORIGINS = env.list("CORS_ALLOWED_ORIGINS")
 

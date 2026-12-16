@@ -13,6 +13,7 @@ from rest_framework.test import APITestCase
 from rest_framework_simplejwt.tokens import AccessToken
 
 from .models import (
+    BotGrant,
     ClassMembership,
     School,
     SchoolClass,
@@ -1463,34 +1464,66 @@ class AuthApiTests(APITestCase):
         )
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
 
-    def test_bot_link_code_and_exchange_flow(self):
+    def _link_code(self) -> str:
         access = self._get_access_token("S0001")
         link = self.client.post(reverse("bot_link_code"), HTTP_AUTHORIZATION=f"Bearer {access}")
         self.assertEqual(link.status_code, status.HTTP_201_CREATED)
         code = link.data["code"]
         self.assertTrue(re.fullmatch(r"\d{6}", code))
+        return code
+
+    def _exchange(self, code):
+        with self.settings(SERVICE_TOKEN="svc-token"):
+            return self.client.post(
+                reverse("bot_exchange"),
+                {"code": code},
+                format="json",
+                HTTP_X_SERVICE_TOKEN="svc-token",
+            )
+
+    def test_bot_link_code_and_exchange_flow(self):
+        code = self._link_code()
 
         # Без сервисного токена обмен запрещён
         denied = self.client.post(reverse("bot_exchange"), {"code": code}, format="json")
         self.assertEqual(denied.status_code, status.HTTP_403_FORBIDDEN)
 
-        # С сервисным токеном бот получает пользователя
-        with self.settings(SERVICE_TOKEN="svc-token"):
-            exchange = self.client.post(
-                reverse("bot_exchange"),
-                {"code": code},
-                format="json",
-                HTTP_X_SERVICE_TOKEN="svc-token",
-            )
+        # С сервисным токеном бот получает пользователя и грант доступа
+        exchange = self._exchange(code)
         self.assertEqual(exchange.status_code, status.HTTP_200_OK)
+        self.assertEqual(exchange.data["user_id"], User.objects.get(username="S0001").pk)
         self.assertEqual(exchange.data["username"], "S0001")
+        grant = exchange.data["grant"]
+        self.assertTrue(grant["token"])
+        self.assertEqual(grant["expires_in"], 60 * 60 * 24 * 30)
+        stored = BotGrant.objects.get(token_hash=BotGrant.hash_token(grant["token"]))
+        self.assertEqual(stored.user.username, "S0001")
+        self.assertIsNone(stored.revoked_at)
+        self.assertGreater(stored.expires_at, timezone.now())
 
         # Код одноразовый
-        with self.settings(SERVICE_TOKEN="svc-token"):
-            reuse = self.client.post(
-                reverse("bot_exchange"),
-                {"code": code},
-                format="json",
-                HTTP_X_SERVICE_TOKEN="svc-token",
-            )
+        reuse = self._exchange(code)
         self.assertEqual(reuse.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_bot_exchange_rotates_grants(self):
+        """Повторная привязка отзывает старый грант и выдаёт новый."""
+        first_token = self._exchange(self._link_code()).data["grant"]["token"]
+        second_token = self._exchange(self._link_code()).data["grant"]["token"]
+        self.assertNotEqual(first_token, second_token)
+        first = BotGrant.objects.get(token_hash=BotGrant.hash_token(first_token))
+        second = BotGrant.objects.get(token_hash=BotGrant.hash_token(second_token))
+        self.assertIsNotNone(first.revoked_at)
+        self.assertIsNone(second.revoked_at)
+        active = BotGrant.objects.filter(user=second.user, revoked_at__isnull=True)
+        self.assertEqual(active.count(), 1)
+
+    def test_bot_unlink_revokes_grants(self):
+        """DELETE /auth/bot/link/ отзывает все гранты пользователя."""
+        token = self._exchange(self._link_code()).data["grant"]["token"]
+        access = self._get_access_token("S0001")
+        response = self.client.delete(
+            reverse("bot_unlink"), HTTP_AUTHORIZATION=f"Bearer {access}"
+        )
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        grant = BotGrant.objects.get(token_hash=BotGrant.hash_token(token))
+        self.assertIsNotNone(grant.revoked_at)

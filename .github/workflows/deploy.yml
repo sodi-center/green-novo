@@ -72,6 +72,9 @@ jobs:
           set -a; . ../.env; set +a
           export DJANGO_SETTINGS_MODULE=config.settings.prod
           .venv/bin/python manage.py migrate --noinput
+          # Таблица кэша DatabaseCache (одноразовые коды привязки бота) —
+          # идемпотентна, безопасна на каждый деплой
+          .venv/bin/python manage.py createcachetable
           .venv/bin/python manage.py seed_plants_reference
           .venv/bin/python manage.py seed_diary_reference
           .venv/bin/python manage.py collectstatic --noinput --clear
