@@ -34,6 +34,7 @@ dist/
 # Django: БД, статика загруженных файлов, логи
 db.sqlite3
 *.sqlite3
+*.sqlite3.*
 *.sqlite3-journal
 media/
 staticfiles/
