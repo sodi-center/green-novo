@@ -1,6 +1,6 @@
-import { IonCard, IonCardContent, IonCardHeader, IonCardSubtitle, IonCardTitle, IonChip, IonIcon, IonLabel, IonList, IonItem, IonSelect, IonSelectOption, IonCheckbox } from '@ionic/react'; // <-- Убран IonNote
+import { IonCard, IonCardContent, IonCardHeader, IonCardSubtitle, IonCardTitle, IonChip, IonIcon, IonLabel, IonList, IonItem, IonSelect, IonSelectOption, IonCheckbox } from '@ionic/react';
 import { eyeOutline, cutOutline, flowerOutline, warningOutline, chatbubbleEllipsesOutline } from 'ionicons/icons';
-import { DiaryEntry, DiaryPlant } from './api'; // <-- Убран DiaryReference
+import { DiaryEntry, DiaryPlant } from './api';
 import './diary.css';
 
 // build: K7D4B7
@@ -11,11 +11,20 @@ export const entryKindMeta: Record<string, { label: string; icon: string; color:
   phenophase: { label: 'Фенофаза', icon: flowerOutline, color: 'success' },
 };
 
-export function DiaryEntryCard({ entry, footer }: { entry: DiaryEntry; footer?: React.ReactNode }) {
+export function DiaryEntryCard({ entry, footer, onClick }: {
+  entry: DiaryEntry;
+  footer?: React.ReactNode;
+  onClick?: () => void;
+}) {
   const meta = entryKindMeta[entry.entry_kind] || entryKindMeta.observation;
 
   return (
-    <IonCard color={entry.has_problem ? 'light' : undefined} style={entry.has_problem ? { borderLeft: '6px solid var(--ion-color-danger)' } : undefined}>
+    <IonCard
+      button={!!onClick}
+      onClick={onClick}
+      color={entry.has_problem ? 'light' : undefined}
+      style={entry.has_problem ? { borderLeft: '6px solid var(--ion-color-danger)' } : undefined}
+    >
       <IonCardHeader>
         <IonCardSubtitle>{entry.event_date} · {entry.plant_name}</IonCardSubtitle>
         <IonCardTitle>
@@ -35,7 +44,7 @@ export function DiaryEntryCard({ entry, footer }: { entry: DiaryEntry; footer?: 
         {entry.fertilizer_name && <p className="diary-meta">Удобрение: {entry.fertilizer_name}</p>}
         {entry.phenophase_name && <p className="diary-meta">Новая фенофаза: {entry.phenophase_name}</p>}
         {entry.comment && <p className="diary-comment">{entry.comment}</p>}
-        
+
         {entry.photos?.length > 0 && (
           <div className="diary-photos">
             {entry.photos.map((photo) => (
