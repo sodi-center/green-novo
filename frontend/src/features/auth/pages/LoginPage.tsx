@@ -92,50 +92,55 @@ export function LoginPage() {
 
   return (
     <IonPage>
-      <IonContent className="ion-padding">
-        <div className="mx-auto flex min-h-full max-w-md min-w-0 flex-col justify-center py-4">
-          {/* Полноразмерный логотип над названием (docs/06-brandbook.md п. 1) */}
-          <BrandMark text="Платформа ухода за растениями" full />
+      <IonContent className="login-content">
+        {/* DIV на всю ширину экрана: при вертикальном скролле полоса прокрутки
+            прижимается к краю экрана, а не к узкой колонке. Контент внутри
+            остаётся центрированной колонкой (docs/06-brandbook.md). */}
+        <div className="flex min-h-full w-full min-w-0 flex-col justify-center px-4 py-4">
+          <div className="mx-auto w-full max-w-md">
+            {/* Полноразмерный логотип над названием (docs/06-brandbook.md п. 1) */}
+            <BrandMark text="Платформа ухода за растениями" full />
 
-          <form onSubmit={handleSubmit} className="space-y-3">
-            <IonInput
-              label="Логин"
-              labelPlacement="stacked"
-              fill="outline"
-              autocomplete="username"
-              value={username}
-              onIonInput={(event) => setUsername(event.detail.value ?? "")}
-            />
-            <IonInput
-              label="Пароль"
-              labelPlacement="stacked"
-              fill="outline"
-              type="password"
-              autocomplete="current-password"
-              value={password}
-              onIonInput={(event) => setPassword(event.detail.value ?? "")}
-            >
-              <IonInputPasswordToggle slot="end" color="medium" />
-            </IonInput>
-            {error && <IonNote color="danger">{error}</IonNote>}
-            <IonButton type="submit" expand="block" disabled={busy || !username || !password}>
-              {busy ? <IonSpinner name="dots" /> : "Войти"}
+            <form onSubmit={handleSubmit} className="space-y-3">
+              <IonInput
+                label="Логин"
+                labelPlacement="stacked"
+                fill="outline"
+                autocomplete="username"
+                value={username}
+                onIonInput={(event) => setUsername(event.detail.value ?? "")}
+              />
+              <IonInput
+                label="Пароль"
+                labelPlacement="stacked"
+                fill="outline"
+                type="password"
+                autocomplete="current-password"
+                value={password}
+                onIonInput={(event) => setPassword(event.detail.value ?? "")}
+              >
+                <IonInputPasswordToggle slot="end" color="medium" />
+              </IonInput>
+              {error && <IonNote color="danger">{error}</IonNote>}
+              <IonButton type="submit" expand="block" disabled={busy || !username || !password}>
+                {busy ? <IonSpinner name="dots" /> : "Войти"}
+              </IonButton>
+            </form>
+
+            <IonButton expand="block" fill="outline" routerLink="/map">
+              Зелёная карта · без входа
             </IonButton>
-          </form>
 
-          <IonButton expand="block" fill="outline" routerLink="/map">
-            Зелёная карта · без входа
-          </IonButton>
+            <IonButton expand="block" fill="clear" color="medium" routerLink="/register/teacher">
+              Заявка учителя
+            </IonButton>
 
-          <IonButton expand="block" fill="clear" color="medium" routerLink="/register/teacher">
-            Заявка учителя
-          </IonButton>
-
-          {import.meta.env.DEV && (
-            <p className="mt-6 mb-0 text-center text-xs text-(--ion-color-medium)">
-              Демо: S0001 / demo1234 · T0001 / demo1234
-            </p>
-          )}
+            {import.meta.env.DEV && (
+              <p className="mt-6 mb-0 text-center text-xs text-(--ion-color-medium)">
+                Демо: S0001 / demo1234 · T0001 / demo1234
+              </p>
+            )}
+          </div>
         </div>
       </IonContent>
     </IonPage>

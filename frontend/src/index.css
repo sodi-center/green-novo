@@ -258,3 +258,11 @@ ion-content::part(scroll) {
   max-width: 920px;
   margin-inline: auto;
 }
+
+/* Исключение — экран логина: скролл-область во всю ширину экрана, чтобы при
+   вертикальном скролле полоса прокрутки была у края окна, а не у колонки.
+   Контент внутри остаётся центрированной колонкой (LoginPage). */
+ion-content.login-content::part(scroll) {
+  max-width: 100%;
+  margin-inline: 0;
+}
