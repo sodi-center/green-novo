@@ -34,11 +34,9 @@ class RecommendationSerializer(serializers.ModelSerializer):
 
 
 class DiaryEntrySerializer(serializers.ModelSerializer):
-    # Вложенный вывод фотографий и рекомендаций
     photos = DiaryPhotoSerializer(many=True, required=False)
     recommendations = RecommendationSerializer(many=True, read_only=True)
 
-    # Удобные для фронтенда названия связанных объектов
     plant_name = serializers.CharField(source='plant.name', read_only=True)
     fertilizer_name = serializers.CharField(source='fertilizer.name', read_only=True)
     phenophase_name = serializers.CharField(source='phenophase.name', read_only=True)
@@ -55,34 +53,40 @@ class DiaryEntrySerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'author_student', 'archived_at', 'created_at', 'updated_at']
 
     def create(self, validated_data):
-        # Вытаскиваем фото из запроса, чтобы сохранить их отдельно
         photos_data = validated_data.pop('photos', [])
         entry = DiaryEntry.objects.create(**validated_data)
-
-        # Создаем привязанные фотографии
         for photo_data in photos_data:
             DiaryPhoto.objects.create(entry=entry, **photo_data)
         return entry
 
-    def validate(self, data):
-        # Бизнес-правила из 02-data-model.md и 04-internals.md
-        entry_kind = data.get('entry_kind')
+    def update(self, instance, validated_data):
+        """PATCH: если photos не переданы — существующие не трогаем;
+        если переданы — заменяем на новый набор."""
+        photos_data = validated_data.pop('photos', None)
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+        instance.save()
+        if photos_data is not None:
+            instance.photos.all().delete()
+            for photo_data in photos_data:
+                DiaryPhoto.objects.create(entry=instance, **photo_data)
+        return instance
 
-        # Проверка: для ухода обязателен тип ухода
+    def validate(self, data):
+        entry_kind = data.get('entry_kind', getattr(self.instance, 'entry_kind', None))
+
         if entry_kind == 'care' and not data.get('care_type'):
             raise serializers.ValidationError(
                 {"care_type": "Для записи об уходе необходимо указать тип ухода."}
             )
 
-        # Проверка: для смены фенофазы обязательно указание фенофазы
         if entry_kind == 'phenophase' and not data.get('phenophase'):
             raise serializers.ValidationError(
                 {"phenophase": "Для смены фенофазы необходимо указать фенофазу."}
             )
 
-        # Проверка: для ухода обязательно прикрепить хотя бы одно фото
-        photos = data.get('photos', [])
-        if entry_kind == 'care' and not photos:
+        photos = data.get('photos')
+        if entry_kind == 'care' and photos is not None and not photos and not self.instance:
             raise serializers.ValidationError(
                 {"photos": "Для записи об уходе необходимо прикрепить хотя бы одно фото."}
             )
@@ -91,7 +95,6 @@ class DiaryEntrySerializer(serializers.ModelSerializer):
 
 
 class DiaryEntryListSerializer(serializers.ModelSerializer):
-    """Облегченный сериализатор для ленты (чтобы не грузить лишнее)."""
     plant_name = serializers.CharField(source='plant.name', read_only=True)
     fertilizer_name = serializers.CharField(source='fertilizer.name', read_only=True)
     phenophase_name = serializers.CharField(source='phenophase.name', read_only=True)

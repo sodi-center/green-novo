@@ -6,12 +6,16 @@ export interface DiaryEntry {
   id: number;
   plant: number;
   plant_name: string;
+  author_student: number;
   entry_kind: 'observation' | 'care' | 'phenophase';
   event_date: string;
   comment: string;
   has_problem: boolean;
   problem_type: string;
   height_cm: string | null;
+  care_type: number | null;
+  fertilizer: number | null;
+  phenophase: number | null;
   fertilizer_name: string | null;
   phenophase_name: string | null;
   recommendations: { id: number; text: string }[];
@@ -27,8 +31,18 @@ export const diaryApi = {
     return res.data.results ? res.data.results : res.data;
   },
 
+  getEntry: async (id: number): Promise<DiaryEntry> => {
+    const res = await api.get(`/diary/entries/${id}/`);
+    return res.data;
+  },
+
   createEntry: async (data: any): Promise<any> => {
     const res = await api.post('/diary/entries/', data);
+    return res.data;
+  },
+
+  updateEntry: async (id: number, data: any): Promise<any> => {
+    const res = await api.patch(`/diary/entries/${id}/`, data);
     return res.data;
   },
 
@@ -59,8 +73,6 @@ export const diaryApi = {
     return res.data.results ? res.data.results : res.data;
   },
 
-  // Фенофазы — контрактный справочник «Паспортизации»,
-  // у дневника своего эндпоинта нет.
   getPhenophases: async (): Promise<DiaryReference[]> => {
     const res = await api.get('/plants/phenophases/');
     return res.data.results ? res.data.results : res.data;

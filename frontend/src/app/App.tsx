@@ -112,6 +112,7 @@ function AppTabs() {
         {/* АВТОМАТИЧЕСКИЙ РОУТИНГ ДЛЯ ДНЕВНИКА (от команды 4) */}
         <Route path="/diary" element={<ProtectedRoute>{isStaff ? <TeacherJournalPage /> : <DiaryPage />}</ProtectedRoute>} />
         <Route path="/diary/new" element={<ProtectedRoute>{isStaff ? <TeacherJournalPage /> : <DiaryFormPage />}</ProtectedRoute>} />
+        <Route path="/diary/:id/edit" element={<ProtectedRoute><DiaryFormPage /></ProtectedRoute>} />
         <Route path="/diary/teacher" element={<ProtectedRoute>{isStaff ? <TeacherJournalPage /> : <DiaryPage />}</ProtectedRoute>} />
 
         <Route path="/teachers" element={<StaffRoute><TeachersPage /></StaffRoute>} />

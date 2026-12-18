@@ -1,4 +1,4 @@
-import { IonContent, IonFab, IonFabButton, IonHeader, IonIcon, IonNote, IonPage, IonSpinner, IonToolbar, useIonViewWillEnter } from '@ionic/react';
+import { IonContent, IonFab, IonFabButton, IonHeader, IonIcon, IonNote, IonPage, IonSpinner, IonToolbar, useIonRouter, useIonViewWillEnter } from '@ionic/react';
 import { addOutline } from 'ionicons/icons';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -9,6 +9,7 @@ import '../diary.css';
 // build: K7D4B7
 
 export const DiaryPage = () => {
+  const router = useIonRouter();
   const [plant, setPlant] = useState('');
   const [kind, setKind] = useState('');
   const [onlyProblems, setOnlyProblems] = useState(false);
@@ -51,7 +52,7 @@ export const DiaryPage = () => {
         />
 
         {entriesQuery.isPending && <div className="ion-padding ion-text-center"><IonSpinner name="crescent" /></div>}
-        
+
         {!entriesQuery.isPending && entries.length === 0 && (
           <div className="ion-padding ion-text-center">
             <IonNote>Записей пока нет. Добавьте первое наблюдение.</IonNote>
@@ -59,7 +60,11 @@ export const DiaryPage = () => {
         )}
 
         {entries.map((entry) => (
-          <DiaryEntryCard key={entry.id} entry={entry} />
+          <DiaryEntryCard
+            key={entry.id}
+            entry={entry}
+            onClick={() => router.push(`/diary/${entry.id}/edit`)}
+          />
         ))}
 
         <IonFab slot="fixed" vertical="bottom" horizontal="end" style={{ marginBottom: '16px', marginRight: '16px' }}>
