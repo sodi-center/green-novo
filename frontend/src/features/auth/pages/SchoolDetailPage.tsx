@@ -315,7 +315,7 @@ export function SchoolDetailPage() {
     if (navigator.share) {
       try {
         await navigator.share({
-          title: "Укоренись в Новороссийске — регистрация ученика",
+          title: "Зеленый каркас Новороссийска — регистрация ученика",
           url: link,
         });
         return;

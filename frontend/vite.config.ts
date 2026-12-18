@@ -22,8 +22,8 @@ export default defineConfig(({ mode }) => {
         includeAssets: ['favicon.png', 'apple-touch-icon.png'], // Файлы из папки public
         manifest: {
           // Название — по docs/06-brandbook.md.
-          short_name: "Укоренись",
-          name: "Укоренись в Новороссийске",
+          short_name: "Зеленый каркас",
+          name: "Зеленый каркас Новороссийска",
           icons: [
             {
               src: "/logo-circle.png",
