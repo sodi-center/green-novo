@@ -14,7 +14,7 @@ export function BrandMark({ text, full = false }: { text?: string; full?: boolea
         src={full ? "/logo.png" : "/logo-circle.png"}
         alt="Логотип платформы"
       />
-      <div className="brand__name">Укоренись в Новороссийске</div>
+      <div className="brand__name">Зеленый каркас Новороссийска</div>
       {text && <p className="brand__text">{text}</p>}
     </div>
   );
