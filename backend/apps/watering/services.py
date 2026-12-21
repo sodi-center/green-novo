@@ -10,6 +10,35 @@ from django.utils import timezone
 from apps.plants.models import Plant
 
 from .models import WateringLog, WateringSchedule, WateringScheduleAdjustment
+from .weather_store import rain_forecast
+
+
+@transaction.atomic
+def decide_rain_schedule(schedule_id, plant_id, user, action, expected_date, new_date=None):
+    """Решение учителя для ближайшего полива; отметку факта полива не создаём."""
+    plant = Plant.objects.select_for_update().get(pk=plant_id)
+    schedule = WateringSchedule.objects.select_for_update().get(pk=schedule_id)
+    if plant.archived_at or schedule.archived_at or schedule.plant_id != plant.pk:
+        raise ValidationError({"detail": "Расписание больше недоступно."})
+    if schedule.next_watering_date != expected_date:
+        raise ValidationError({"detail": "Дата полива изменилась. Обновите данные."})
+    if not rain_forecast(plant, expected_date):
+        raise ValidationError({"detail": "Актуальный прогноз дождя недоступен. Обновите данные."})
+    result_date = (
+        expected_date + timedelta(days=schedule.interval_days) if action == "skip" else new_date
+    )
+    if result_date is None or result_date <= expected_date or result_date < timezone.localdate():
+        raise ValidationError({"new_date": "Выберите дату после ближайшего полива."})
+    reason = (WateringScheduleAdjustment.Reason.RAIN_FORECAST if action == "skip"
+              else WateringScheduleAdjustment.Reason.RAIN_POSTPONE)
+    WateringScheduleAdjustment.objects.create(
+        schedule=schedule, actor=user, reason=reason, target_date=expected_date,
+        resulting_date=result_date, adjustment_days=(result_date - expected_date).days,
+        applied_at=timezone.now(),
+    )
+    schedule.next_watering_date = result_date
+    schedule.save(update_fields=["next_watering_date", "updated_at"])
+    return schedule
 
 
 def _active_logs(plant_id):
@@ -121,7 +150,8 @@ def cancel_last_watering(plant: Plant, user, log_id: int, reason: str) -> Wateri
         WateringScheduleAdjustment.objects.filter(
             schedule=schedule, reverted_at__isnull=True, applied_at__gte=latest.watered_at,
             reason__in=[WateringScheduleAdjustment.Reason.HEAT_WAVE,
-                        WateringScheduleAdjustment.Reason.RAIN_FORECAST],
+                        WateringScheduleAdjustment.Reason.RAIN_FORECAST,
+                        WateringScheduleAdjustment.Reason.RAIN_POSTPONE],
         ).update(reverted_at=now)
         schedule.last_watered_at = previous_at
         if (latest.schedule_id == schedule.pk and latest.scheduled_next_date is not None

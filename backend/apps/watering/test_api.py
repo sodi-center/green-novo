@@ -16,7 +16,8 @@ from apps.accounts.models import (
 )
 from apps.plants.models import Plant, Species, Status
 
-from .models import WateringLog, WateringSchedule
+from .models import WateringLog, WateringSchedule, WateringScheduleAdjustment, WeatherForecastDay
+from .weather_adjustments import apply_heat
 
 
 class WateringApiTests(APITestCase):
@@ -344,3 +345,88 @@ class WateringApiTests(APITestCase):
         archived = self.client.get("/api/v1/watering/logs/", {"plant": own.pk})
         self.assertEqual(archived.status_code, 200, archived.data)
         self.assertEqual(archived.data["results"], [])
+
+    def make_rain_forecast(self, plant, schedule, **overrides):
+        values = {
+            "latitude": plant.latitude, "longitude": plant.longitude,
+            "timezone_name": "Europe/Moscow", "date": schedule.next_watering_date,
+            "code": 63, "temperature_min": 15, "temperature_max": 25,
+            "temperature_mean": 20, "precipitation_mm": 3, "fetched_at": timezone.now(),
+        }
+        values.update(overrides)
+        return WeatherForecastDay.objects.create(**values)
+
+    def test_rain_warning_and_teacher_skips_once_without_creating_watering_log(self):
+        plant = self.make_plant()
+        schedule = self.make_schedule(plant)
+        self.make_rain_forecast(plant, schedule)
+        self.client.force_authenticate(self.teacher)
+        detail = self.client.get(f"/api/v1/watering/schedules/{schedule.pk}/")
+        self.assertEqual(detail.data["rain_warning"]["precipitation_mm"], 3)
+        payload = {"action": "skip", "expected_date": schedule.next_watering_date.isoformat()}
+        url = f"/api/v1/watering/schedules/{schedule.pk}/rain-decision/"
+        response = self.client.post(url, payload, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        schedule.refresh_from_db()
+        self.assertEqual(schedule.next_watering_date, timezone.localdate() + timedelta(days=3))
+        adjustment = WateringScheduleAdjustment.objects.get(schedule=schedule)
+        self.assertEqual(adjustment.reason, WateringScheduleAdjustment.Reason.RAIN_FORECAST)
+        self.assertEqual(adjustment.actor, self.teacher)
+        self.assertFalse(WateringLog.objects.filter(plant=plant).exists())
+        self.assertFalse(apply_heat(schedule.pk, schedule.next_watering_date, 35))
+        self.assertEqual(self.client.post(url, payload, format="json").status_code, 400)
+        self.assertEqual(WateringScheduleAdjustment.objects.filter(schedule=schedule).count(), 1)
+
+    def test_teacher_postpones_only_to_a_later_date(self):
+        plant = self.make_plant()
+        schedule = self.make_schedule(plant)
+        self.make_rain_forecast(plant, schedule)
+        self.client.force_authenticate(self.teacher)
+        url = f"/api/v1/watering/schedules/{schedule.pk}/rain-decision/"
+        payload = {"action": "postpone", "expected_date": schedule.next_watering_date.isoformat()}
+        invalid = self.client.post(
+            url, {**payload, "new_date": payload["expected_date"]}, format="json"
+        )
+        self.assertEqual(invalid.status_code, 400, invalid.data)
+        target = schedule.next_watering_date + timedelta(days=2)
+        response = self.client.post(url, {**payload, "new_date": target.isoformat()}, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        schedule.refresh_from_db()
+        self.assertEqual(schedule.next_watering_date, target)
+        self.assertEqual(schedule.adjustments.get().actor, self.teacher)
+        self.assertEqual(schedule.adjustments.get().reason, "rain_postpone")
+        self.assertFalse(apply_heat(schedule.pk, target, 35))
+        schedule.refresh_from_db()
+        self.assertEqual(schedule.next_watering_date, target)
+
+    def test_student_cannot_decide_and_forecast_is_plant_specific(self):
+        plant = self.make_plant(responsible=self.student)
+        schedule = self.make_schedule(plant)
+        self.make_rain_forecast(plant, schedule)
+        self.client.force_authenticate(self.student)
+        url = f"/api/v1/watering/schedules/{schedule.pk}/rain-decision/"
+        payload = {"action": "skip", "expected_date": str(schedule.next_watering_date)}
+        response = self.client.post(url, payload, format="json")
+        self.assertEqual(response.status_code, 403, response.data)
+        schedule.refresh_from_db()
+        self.assertEqual(schedule.next_watering_date, timezone.localdate())
+        plant.is_outdoor = False
+        plant.save(update_fields=["is_outdoor"])
+        detail = self.client.get(f"/api/v1/watering/schedules/{schedule.pk}/")
+        self.assertIsNone(detail.data["rain_warning"])
+        self.client.force_authenticate(self.teacher)
+        self.assertEqual(self.client.post(url, payload, format="json").status_code, 400)
+
+    def test_stale_or_non_rain_forecast_does_not_show_warning(self):
+        plant = self.make_plant()
+        schedule = self.make_schedule(plant)
+        forecast = self.make_rain_forecast(
+            plant, schedule, fetched_at=timezone.now() - timedelta(days=3)
+        )
+        self.client.force_authenticate(self.teacher)
+        url = f"/api/v1/watering/schedules/{schedule.pk}/"
+        self.assertIsNone(self.client.get(url).data["rain_warning"])
+        forecast.fetched_at = timezone.now()
+        forecast.code = 71
+        forecast.save(update_fields=["fetched_at", "code"])
+        self.assertIsNone(self.client.get(url).data["rain_warning"])
