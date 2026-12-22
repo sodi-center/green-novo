@@ -38,6 +38,15 @@ def apply_heat(
             return False
         if expected_location is not None and (plant.latitude, plant.longitude) != expected_location:
             return False
+        # Решение учителя имеет приоритет до следующего фактического полива.
+        if WateringScheduleAdjustment.objects.filter(
+            schedule=schedule, reason__in=[WateringScheduleAdjustment.Reason.MANUAL_OVERRIDE,
+                                          WateringScheduleAdjustment.Reason.RAIN_FORECAST,
+                                          WateringScheduleAdjustment.Reason.RAIN_POSTPONE],
+            resulting_date=target_date, reverted_at__isnull=True,
+            applied_at__gte=schedule.last_watered_at or schedule.created_at,
+        ).exists():
+            return False
         if WateringScheduleAdjustment.objects.filter(
             schedule=schedule, reason=WateringScheduleAdjustment.Reason.HEAT_WAVE,
             reverted_at__isnull=True,

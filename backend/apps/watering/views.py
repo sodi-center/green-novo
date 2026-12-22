@@ -16,12 +16,13 @@ from apps.plants.models import Plant
 from .models import WateringLog, WateringSchedule, WeatherForecastDay
 from .permissions import manageable_plants, visible_plants, waterable_plants
 from .serializers import (
+    RainDecisionSerializer,
     ScheduleCreateSerializer,
     WateringCancelSerializer,
     WateringLogSerializer,
     WateringScheduleSerializer,
 )
-from .services import cancel_last_watering, mark_watered
+from .services import cancel_last_watering, decide_rain_schedule, mark_watered
 from .weather_store import DEFAULT_LOCATION, DEFAULT_TIMEZONE, MAX_AGE
 
 
@@ -143,6 +144,28 @@ class WateringLogViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, views
                 Q(plant__isnull=True, schedule__plant_id=int(plant_id))
             )
         return queryset
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def rain_decision(request, schedule_id):
+    """Учитель переносит либо пропускает один полив по предупреждению о дожде."""
+    schedule = get_object_or_404(
+        WateringSchedule, pk=schedule_id, archived_at__isnull=True,
+        plant__in=visible_plants(request.user),
+    )
+    if not manageable_plants(request.user).filter(pk=schedule.plant_id).exists():
+        raise PermissionDenied("Изменять расписание может только учитель.")
+    data = RainDecisionSerializer(data=request.data)
+    data.is_valid(raise_exception=True)
+    try:
+        schedule = decide_rain_schedule(schedule.pk, schedule.plant_id, request.user,
+                                        **data.validated_data)
+    except DjangoValidationError as exc:
+        raise ValidationError(exc.message_dict if hasattr(exc, "message_dict") else exc.messages)
+    except IntegrityError:
+        raise ValidationError({"detail": "Полив уже изменён. Обновите данные."})
+    return Response(WateringScheduleSerializer(schedule).data)
 
 
 @api_view(["POST"])

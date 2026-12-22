@@ -17,6 +17,7 @@ export interface WateringScheduleResponse {
   next_watering_date: string | null;
   status: WateringStatus | null;
   weather_adjustment_enabled: boolean;
+  rain_warning: { date: string; precipitation_mm: number; fetched_at: string } | null;
   created_at: string;
   updated_at: string;
 }
@@ -115,5 +116,12 @@ export async function createSchedule(input: CreateScheduleInput): Promise<Wateri
 
 export async function updateSchedule(scheduleId: number, input: UpdateScheduleInput): Promise<WateringScheduleResponse> {
   const { data } = await api.patch<WateringScheduleResponse>(`/watering/schedules/${scheduleId}/`, input);
+  return data;
+}
+
+export async function decideRain(scheduleId: number, expectedDate: string, action: "postpone" | "skip", newDate?: string): Promise<WateringScheduleResponse> {
+  const { data } = await api.post<WateringScheduleResponse>(`/watering/schedules/${scheduleId}/rain-decision/`, {
+    action, expected_date: expectedDate, ...(newDate ? { new_date: newDate } : {}),
+  });
   return data;
 }

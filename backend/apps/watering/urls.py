@@ -6,6 +6,7 @@ from .views import (
     WateringScheduleViewSet,
     assign_schedule,
     cancel_watering,
+    rain_decision,
     stored_weather,
     water_plant,
 )
@@ -17,6 +18,8 @@ router.register("logs", WateringLogViewSet, basename="watering-logs")
 
 urlpatterns = [
     path("weather/", stored_weather, name="watering-weather"),
+    path("schedules/<int:schedule_id>/rain-decision/", rain_decision,
+         name="watering-rain-decision"),
     path("plants/<int:plant_id>/water/", water_plant, name="watering-plant-water"),
     path("plants/<int:plant_id>/cancel-watering/", cancel_watering, name="watering-plant-cancel"),
     path("plants/<int:plant_id>/assign-schedule/", assign_schedule, name="watering-plant-assign"),

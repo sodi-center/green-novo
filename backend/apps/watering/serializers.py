@@ -4,10 +4,12 @@ from django.utils import timezone
 from rest_framework import serializers
 
 from .models import WateringLog, WateringSchedule
+from .weather_store import rain_forecast
 
 
 class WateringScheduleSerializer(serializers.ModelSerializer):
     status = serializers.SerializerMethodField()
+    rain_warning = serializers.SerializerMethodField()
     weather_adjustment_enabled = serializers.BooleanField(
         source="plant.use_weather_forecast", read_only=True
     )
@@ -17,12 +19,19 @@ class WateringScheduleSerializer(serializers.ModelSerializer):
         fields = [
             "id", "plant", "owner", "norm_source", "interval_days", "preferred_watering_time",
             "notes", "water_amount_ml", "last_watered_at", "next_watering_date", "status",
-            "weather_adjustment_enabled", "created_at", "updated_at",
+            "weather_adjustment_enabled", "rain_warning", "created_at", "updated_at",
         ]
         read_only_fields = [
             "id", "plant", "owner", "norm_source", "last_watered_at", "next_watering_date",
-            "status", "weather_adjustment_enabled", "created_at", "updated_at",
+            "status", "weather_adjustment_enabled", "rain_warning", "created_at", "updated_at",
         ]
+
+    def get_rain_warning(self, schedule):
+        forecast = rain_forecast(schedule.plant, schedule.next_watering_date)
+        if not forecast:
+            return None
+        return {"date": forecast.date.isoformat(), "precipitation_mm": forecast.precipitation_mm,
+                "fetched_at": forecast.fetched_at.isoformat()}
 
     def get_status(self, schedule):
         now = timezone.now()
@@ -49,6 +58,19 @@ class ScheduleCreateSerializer(serializers.Serializer):
 class WateringCancelSerializer(serializers.Serializer):
     log_id = serializers.IntegerField(min_value=1)
     reason = serializers.CharField(allow_blank=False, trim_whitespace=True, max_length=2000)
+
+
+class RainDecisionSerializer(serializers.Serializer):
+    action = serializers.ChoiceField(choices=["postpone", "skip"])
+    expected_date = serializers.DateField()
+    new_date = serializers.DateField(required=False)
+
+    def validate(self, data):
+        if data["action"] == "postpone" and "new_date" not in data:
+            raise serializers.ValidationError({"new_date": "Выберите новую дату полива."})
+        if data["action"] == "skip" and "new_date" in data:
+            raise serializers.ValidationError({"new_date": "Дата для пропуска не указывается."})
+        return data
 
 
 class WateringLogSerializer(serializers.ModelSerializer):

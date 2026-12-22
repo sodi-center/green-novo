@@ -126,11 +126,16 @@ class WateringScheduleAdjustment(BaseModel):
     class Reason(models.TextChoices):
         HEAT_WAVE = "heat_wave", "Жара"
         RAIN_FORECAST = "rain_forecast", "Дождь"
+        RAIN_POSTPONE = "rain_postpone", "Перенос из-за дождя"
         MANUAL_OVERRIDE = "manual_override", "Ручная корректировка"
 
     schedule = models.ForeignKey(
         WateringSchedule, on_delete=models.PROTECT, related_name="adjustments",
         verbose_name="Расписание",
+    )
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
+        related_name="watering_schedule_adjustments", verbose_name="Кто изменил расписание",
     )
     reason = models.CharField(max_length=32, choices=Reason.choices)
     target_date = models.DateField(verbose_name="Дата исходного полива")

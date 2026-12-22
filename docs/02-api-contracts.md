@@ -278,6 +278,7 @@ POST /api/v1/plants/requests/9/reject/
 | POST | `/api/v1/watering/schedules/` | Учитель создаёт расписание вручную: `plant`, `interval_days`, необязательные `water_amount_ml`, `preferred_watering_time`, `notes` |
 | GET | `/api/v1/watering/schedules/{id}/` | Активное доступное расписание |
 | PUT/PATCH | `/api/v1/watering/schedules/{id}/` | Учитель изменяет интервал, время или заметки; растение менять нельзя |
+| POST | `/api/v1/watering/schedules/{id}/rain-decision/` | Учитель переносит или пропускает ближайший полив при свежем прогнозе дождя |
 | POST | `/api/v1/watering/plants/{plant_id}/assign-schedule/` | Учитель или ученик подтверждает готовую норму вида без параметров в теле; полив не записывается |
 | POST | `/api/v1/watering/plants/{plant_id}/water/` | Отметка полива; при наличии нормы и отсутствии расписания создаёт его в той же транзакции; без нормы записывает разовый полив без расписания |
 | POST | `/api/v1/watering/plants/{plant_id}/cancel-watering/` | Учитель своей школы отменяет последнюю действующую отметку: `{log_id, reason}`; причина обязательна, заявка не создаётся |
@@ -286,6 +287,8 @@ POST /api/v1/plants/requests/9/reject/
 | GET | `/api/v1/watering/weather/` | Сохранённый сервером прогноз для временно заданного Новороссийска |
 
 Расписание возвращает `id`, `plant`, `owner`, `norm_source`, `interval_days`, `water_amount_ml`, `preferred_watering_time`, `notes`, `last_watered_at`, `next_watering_date`, вычисляемый `status`, `weather_adjustment_enabled`, `created_at`, `updated_at`. `water_amount_ml` может быть `null`; при создании по норме вида копируется из `Species.watering_norm_ml`. `norm_source` ссылается на `Species` или равен `null` для заданного вручную интервала. `weather_adjustment_enabled` читается из `Plant.use_weather_forecast` и не изменяется через API полива.
+
+`rain_warning` равно `null` либо содержит `date`, `precipitation_mm`, `fetched_at`, когда у уличного растения с включённой погодой на дату полива есть свежий прогноз дождя. Для решения учитель передаёт `{"action":"skip","expected_date":"YYYY-MM-DD"}` либо `{"action":"postpone","expected_date":"YYYY-MM-DD","new_date":"YYYY-MM-DD"}`. Новая дата должна быть позже плановой. Пропуск назначает следующий полив через базовый интервал. При изменении даты или устаревшем прогнозе запрос отклоняется; решение и автор сохраняются как корректировка, а не как факт полива.
 
 Лог возвращает `id`, `plant`, `schedule`, `watered_by`, `watered_at`, снимок прежней даты `scheduled_next_date`, снимки параметров `planned_water_amount_ml` и `interval_days_at_watering`, `status` (`normal` или `overdue`), `cancelled_at`, `cancelled_by`, `cancellation_reason` и `created_at`. Отменённый лог сохраняет исходный статус и не учитывается при проверке повторного полива. `schedule` равен `null` для разового полива без расписания. Для таких записей плановая дата и снимки параметров также равны `null`; плановый объём не является измеренным фактическим объёмом. У старых записей снимки могут быть `null`. При первом поливе без расписания снимок даты равен `null`. При поливе менее чем через 24 часа после последнего действующего лога растения сервер возвращает ошибку с `detail` и `last_watered_at`. Если вида или нормы интервала нет, сервер сохраняет разовый полив без создания расписания; готовую норму назначить нельзя, учитель может создать расписание вручную.
 
